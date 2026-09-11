@@ -1560,12 +1560,20 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                           {c.tipo&&<span>· {c.tipo}</span>}
                         </div>
                         {c.desc&&<div style={{fontSize:11,color:t.text3,marginTop:2,fontStyle:"italic"}}>{c.desc}</div>}
-                        {c.agendaId&&agenda.find(a=>a.id===c.agendaId)&&(
-                          <button style={{background:"none",border:"none",cursor:"pointer",padding:"2px 0",display:"flex",alignItems:"center",gap:3,marginTop:2}}
-                            onClick={()=>setAgendaModal(agenda.find(a=>a.id===c.agendaId))}>
-                            <span style={{fontSize:10,color:"#3B82F6",fontWeight:600}}>ℹ️ Ver temas evaluados</span>
-                          </button>
-                        )}
+                        {(()=>{
+                          const agItem = c.agendaId ? (agenda||[]).find(a=>a.id===c.agendaId) : null;
+                          const detalle = agItem?.detalle || c.detalle;
+                          if (!detalle) return null;
+                          const modalData = agItem
+                            ? agItem
+                            : {titulo:c.desc||"Temas evaluados",detalle:c.detalle,tipo:c.tipo,fecha:c.fecha,materiaId:c.materiaId};
+                          return (
+                            <button style={{background:"none",border:"none",cursor:"pointer",padding:"2px 0",display:"flex",alignItems:"center",gap:3,marginTop:2}}
+                              onClick={()=>setAgendaModal(modalData)}>
+                              <span style={{fontSize:10,color:"#3B82F6",fontWeight:600}}>ℹ️ Ver temas evaluados</span>
+                            </button>
+                          );
+                        })()}
                       </td>
                       <td className="hm" style={{color:t.text3,fontFamily:"'DM Mono',monospace",fontSize:11,whiteSpace:"nowrap"}}>{c.fecha?fmtFull(c.fecha):"—"}</td>
                       <td className="hm"><span className="chip" style={{background:t.hover,color:t.text2,fontSize:10}}>{c.tipo||"—"}</span></td>
