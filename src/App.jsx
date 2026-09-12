@@ -79,6 +79,47 @@ const renderMd = (text) => {
   return els;
 };
 
+// ── Markdown renderer mínimo ─────────────────────────────────────────────────
+const inlineFormat = (text, key="") => {
+  const parts = [];
+  const re = /(\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`)/g;
+  let last = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    if (m[2]) parts.push(<strong key={key+m.index}>{m[2]}</strong>);
+    else if (m[3]) parts.push(<em key={key+m.index}>{m[3]}</em>);
+    else if (m[4]) parts.push(<code key={key+m.index} style={{background:"rgba(0,0,0,.07)",borderRadius:3,padding:"0 4px",fontFamily:"'DM Mono',monospace",fontSize:"0.9em"}}>{m[4]}</code>);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts.length ? parts : [text];
+};
+const renderMd = (text) => {
+  if (!text) return null;
+  const lines = text.split("\n");
+  const els = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^[-*] /.test(line)) {
+      const items = [];
+      while (i < lines.length && /^[-*] /.test(lines[i])) { items.push(lines[i].replace(/^[-*] /,"")); i++; }
+      els.push(<ul key={els.length} style={{paddingLeft:16,margin:"4px 0"}}>{items.map((it,j)=><li key={j} style={{marginBottom:2}}>{inlineFormat(it,j+"")}</li>)}</ul>);
+      continue;
+    }
+    if (/^\d+\. /.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\d+\. /.test(lines[i])) { items.push(lines[i].replace(/^\d+\. /,"")); i++; }
+      els.push(<ol key={els.length} style={{paddingLeft:16,margin:"4px 0"}}>{items.map((it,j)=><li key={j} style={{marginBottom:2}}>{inlineFormat(it,j+"")}</li>)}</ol>);
+      continue;
+    }
+    if (line.trim()==="") { els.push(<div key={els.length} style={{height:6}}/>); i++; continue; }
+    els.push(<div key={els.length} style={{marginBottom:2}}>{inlineFormat(line, els.length+"")}</div>);
+    i++;
+  }
+  return els;
+};
+
 
 // FIX: día de semana correcto para Argentina (lunes=0)
 const diaSemana = (fecha) => {
@@ -244,6 +285,7 @@ export default function App() {
   const [saving,       setSaving]       = useState(false);
   const [tab,          setTab]          = useState("dashboard");
   const [sideOpen,     setSideOpen]     = useState(false);
+  const [askOpen,       setAskOpen]       = useState(false);
   const saveTimer = useMemo(() => ({t:null}), []);
 
   // ── Hooks SIEMPRE arriba, antes de cualquier return ──
@@ -512,6 +554,30 @@ export default function App() {
           {tab==="configuracion"  && <Configuracion   {...sp} setData={setData} save={save} user={user} conectarCalendar={conectarCalendar}/>}
         </div>
       </main>
+
+      {/* Botón flotante Ask EduTrack */}
+      <button
+        onClick={()=>setAskOpen(true)}
+        style={{position:"fixed",bottom:72,right:16,zIndex:900,background:"linear-gradient(135deg,#6366F1,#8B5CF6)",color:"#fff",border:"none",borderRadius:999,padding:"10px 18px",fontSize:13,fontWeight:700,boxShadow:"0 4px 20px rgba(99,102,241,.45)",cursor:"pointer",display:"flex",alignItems:"center",gap:7,letterSpacing:"-.01em"}}>
+        ✦ Ask EduTrack
+      </button>
+
+      {askOpen&&(
+        <AskEduTrack
+          materias={materias}
+          calificaciones={calificaciones}
+          agenda={agenda}
+          asistencia={asistencia}
+          trimestres={trimestres}
+          config={config}
+          promedioMat={promedioMat}
+          promedioGeneral={promedioGeneral}
+          nomMat={nomMat}
+          upd={upd}
+          onClose={()=>setAskOpen(false)}
+          tema={tema}
+        />
+      )}
 
       {/* Bottom nav */}
       <nav className="bottom-nav">
@@ -2949,6 +3015,229 @@ function Estadisticas({materias,promedioMat,calificaciones,config,tema:t}) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+
+// ════════════════════════════════════════════════════════════════════════════
+// ASK EDUTRACK
+// ════════════════════════════════════════════════════════════════════════════
+function AskEduTrack({materias,calificaciones,agenda,asistencia,trimestres,config,promedioMat,promedioGeneral,nomMat,upd,onClose,tema:t}) {
+  const [msgs,    setMsgs]    = React.useState([]);
+  const [input,   setInput]   = React.useState("");
+  const [loading, setLoading] = React.useState(false);
+  const [pending, setPending] = React.useState(null);
+  const endRef   = React.useRef(null);
+  const inputRef = React.useRef(null);
+
+  React.useEffect(() => { endRef.current?.scrollIntoView({behavior:"smooth"}); }, [msgs, loading]);
+  React.useEffect(() => { inputRef.current?.focus(); }, []);
+
+  const buildContext = () => {
+    const esNum = v => v!=="PENDIENTE"&&!isNaN(Number(v))&&v?.trim()!=="";
+    const redMed = v => Math.ceil(v*2)/2;
+    const materiasCtx = (materias||[]).map(m => {
+      const cals = (calificaciones||[]).filter(c=>c.materiaId===m.id);
+      const promedios = [1,2,3].map(tri => {
+        const ns = cals.filter(c=>c.trimestre===tri&&esNum(c.valor)).map(c=>Number(c.valor));
+        return ns.length ? redMed(ns.reduce((a,b)=>a+b,0)/ns.length) : null;
+      });
+      const promAnual = (() => {
+        const ns = cals.filter(c=>esNum(c.valor)).map(c=>Number(c.valor));
+        return ns.length ? ns.reduce((a,b)=>a+b,0)/ns.length : null;
+      })();
+      return {id:m.id,nombre:m.nombre,escala:m.escala||"numerica",promedio1T:promedios[0],promedio2T:promedios[1],promedio3T:promedios[2],promedioAnual:promAnual,totalNotas:cals.length,notas:cals.map(c=>({valor:c.valor,tipo:c.tipo,desc:c.desc,fecha:c.fecha,trimestre:c.trimestre}))};
+    });
+    const calcT = (arr) => (arr||[]).reduce((acc,a)=>{
+      if(a.tipo==="tardanza") return acc;
+      if(a.valor!==undefined) return acc+Number(a.valor);
+      return acc+(a.media?0.5:1);
+    },0);
+    return {
+      alumno:config?.alumno||"",anio:config?.anio||"",escuela:config?.nombre||"",
+      fechaHoy:today(),promedioGeneralAnual:promedioGeneral,
+      materias:materiasCtx,
+      agenda:(agenda||[]).map(a=>({id:a.id,titulo:a.titulo,tipo:a.tipo,fecha:a.fecha,estado:a.estado,materiaId:a.materiaId,materiaNombre:nomMat(a.materiaId),detalle:a.detalle})),
+      asistencia:{totalInasistencias:calcT(asistencia),tardanzas:(asistencia||[]).filter(a=>a.tipo==="tardanza").length,registros:(asistencia||[]).map(a=>({tipo:a.tipo,fecha:a.fecha,valor:a.valor,obs:a.obs}))},
+      trimestres:(trimestres||[]).map((tr,i)=>({numero:i+1,inicio:tr.inicio,fin:tr.fin,cerrado:tr.cerrado}))
+    };
+  };
+
+  const SYSTEM = `Sos el asistente de EduTrack, la app escolar de Nico (3° Economía, Argentina). Tenés acceso a sus datos reales. Respondé en español, conciso y directo.
+
+CAPACIDADES:
+1. CONSULTAS: respondé preguntas sobre notas, promedios, agenda, asistencia.
+2. ACCIONES: cuando el usuario pida crear o modificar algo, incluí un bloque así al final de tu respuesta:
+<action>{"tipo":"crear_agenda","datos":{"titulo":"...","fecha":"YYYY-MM-DD","tipo":"Evaluación|TP|Tarea","materiaId":"...","estado":"Pendiente","tipoEval":"Escrita"}}</action>
+
+Acciones disponibles:
+- crear_agenda: campos: titulo, fecha, tipo, materiaId, estado, tipoEval, detalle, prioridad
+- marcar_completado: campos: agendaId
+- crear_nota: campos: materiaId, valor, tipo, desc, fecha, trimestre (número 1/2/3)
+
+Reglas: nunca inventes datos, usá el materiaId exacto del contexto, fechas en YYYY-MM-DD.`;
+
+  const parseAction = (text) => {
+    const m = text.match(/<action>([\s\S]*?)<\/action>/);
+    if (!m) return null;
+    try { return JSON.parse(m[1].trim()); } catch { return null; }
+  };
+
+  const cleanText = (text) => text.replace(/<action>[\s\S]*?<\/action>/g,"").trim();
+
+  const ejecutar = (accion) => {
+    const uid2 = () => Math.random().toString(36).slice(2,10);
+    if (accion.tipo==="crear_agenda") {
+      upd("agenda",[...(agenda||[]),{id:uid2(),...accion.datos,estado:accion.datos.estado||"Pendiente"}]);
+      return "✅ Ítem agregado a la agenda.";
+    }
+    if (accion.tipo==="marcar_completado") {
+      upd("agenda",(agenda||[]).map(a=>a.id===accion.datos.agendaId?{...a,estado:"Completado"}:a));
+      return "✅ Marcado como completado.";
+    }
+    if (accion.tipo==="crear_nota") {
+      upd("calificaciones",[...(calificaciones||[]),{id:uid2(),...accion.datos}]);
+      return "✅ Nota cargada en Calificaciones.";
+    }
+    return "Acción no reconocida.";
+  };
+
+  const confirmar = () => {
+    if (!pending) return;
+    const r = ejecutar(pending.accion);
+    setMsgs(m=>[...m,{role:"assistant",text:r}]);
+    setPending(null);
+  };
+
+  const cancelar = () => {
+    setMsgs(m=>[...m,{role:"assistant",text:"Cancelado, no se hizo ningún cambio."}]);
+    setPending(null);
+  };
+
+  const send = async () => {
+    const txt = input.trim();
+    if (!txt||loading) return;
+    setInput("");
+    const newMsgs = [...msgs,{role:"user",text:txt}];
+    setMsgs(newMsgs);
+    setLoading(true);
+    try {
+      const ctx = buildContext();
+      const apiMsgs = [
+        {role:"user",content:`DATOS DE EDUTRACK:\n${JSON.stringify(ctx,null,2)}`},
+        {role:"assistant",content:"Entendido, tengo acceso a todos tus datos. ¿En qué te ayudo?"},
+        ...newMsgs.map(m=>({role:m.role==="user"?"user":"assistant",content:m.text}))
+      ];
+      const res = await fetch("https://api.anthropic.com/v1/messages",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,system:SYSTEM,messages:apiMsgs})
+      });
+      const data = await res.json();
+      const raw = data.content?.[0]?.text||"No pude procesar la respuesta.";
+      const accion = parseAction(raw);
+      const display = cleanText(raw);
+      setMsgs(m=>[...m,{role:"assistant",text:display}]);
+      if (accion) {
+        const desc = accion.tipo==="crear_agenda"
+          ? `Agregar "${accion.datos.titulo}" (${accion.datos.tipo}) para el ${accion.datos.fecha}`
+          : accion.tipo==="marcar_completado" ? "Marcar el ítem como completado"
+          : accion.tipo==="crear_nota" ? `Cargar nota ${accion.datos.valor} en ${nomMat(accion.datos.materiaId)}`
+          : "Ejecutar acción";
+        setPending({accion,desc});
+      }
+    } catch(e) {
+      setMsgs(m=>[...m,{role:"assistant",text:"Hubo un error al conectar con el asistente."}]);
+    }
+    setLoading(false);
+  };
+
+  const SUGS = [
+    "¿Cuál fue mi mejor trimestre?",
+    "¿Qué materia bajó más este año?",
+    "¿Cuántas evaluaciones tuve este mes?",
+    "¿Qué necesito para llegar a 9 en Matemática?",
+    "¿Cuántas inasistencias llevo?",
+    "Agregá una evaluación de Física para el viernes",
+  ];
+
+  return (
+    <div style={{position:"fixed",inset:0,zIndex:950,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-end",background:"rgba(0,0,0,.45)",backdropFilter:"blur(3px)"}}
+      onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
+      <div style={{width:"100%",maxWidth:560,background:t.card,borderRadius:"20px 20px 0 0",boxShadow:"0 -8px 40px rgba(0,0,0,.2)",display:"flex",flexDirection:"column",maxHeight:"85vh"}}
+        onClick={e=>e.stopPropagation()}>
+
+        <div style={{padding:"14px 16px 10px",borderBottom:`1px solid ${t.border}`,display:"flex",alignItems:"center",gap:10,flexShrink:0}}>
+          <div style={{width:32,height:32,borderRadius:10,background:"linear-gradient(135deg,#6366F1,#8B5CF6)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16}}>✦</div>
+          <div style={{flex:1}}>
+            <div style={{fontWeight:800,fontSize:14,color:t.text,letterSpacing:"-.01em"}}>Ask EduTrack</div>
+            <div style={{fontSize:11,color:t.text4}}>Preguntá sobre tus datos o pedí acciones</div>
+          </div>
+          <button onClick={onClose} style={{background:"none",border:"none",fontSize:20,color:t.text4,cursor:"pointer",lineHeight:1}}>✕</button>
+        </div>
+
+        <div style={{flex:1,overflowY:"auto",padding:"12px 14px",display:"flex",flexDirection:"column",gap:8}}>
+          {msgs.length===0&&(
+            <div>
+              <div style={{fontSize:12,color:t.text4,marginBottom:10,textAlign:"center"}}>Algunos ejemplos de lo que podés preguntarme:</div>
+              <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                {SUGS.map((s,i)=>(
+                  <button key={i} onClick={()=>{setInput(s);inputRef.current?.focus();}}
+                    style={{fontSize:11,padding:"5px 10px",borderRadius:99,background:t.hover,color:t.text2,border:`1px solid ${t.border}`,cursor:"pointer",textAlign:"left"}}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {msgs.map((m,i)=>(
+            <div key={i} style={{display:"flex",justifyContent:m.role==="user"?"flex-end":"flex-start"}}>
+              <div style={{
+                maxWidth:"85%",padding:"8px 12px",
+                borderRadius:m.role==="user"?"14px 14px 4px 14px":"14px 14px 14px 4px",
+                background:m.role==="user"?"linear-gradient(135deg,#6366F1,#8B5CF6)":t.hover,
+                color:m.role==="user"?"#fff":t.text,
+                fontSize:13,lineHeight:1.5,whiteSpace:"pre-wrap"
+              }}>
+                {m.text}
+              </div>
+            </div>
+          ))}
+
+          {pending&&(
+            <div style={{background:"#EFF6FF",border:"1.5px solid #BFDBFE",borderRadius:12,padding:"10px 14px"}}>
+              <div style={{fontSize:12,color:"#1E40AF",fontWeight:600,marginBottom:6}}>⚡ Confirmar acción</div>
+              <div style={{fontSize:13,color:"#1E3A8A",marginBottom:10}}>{pending.desc}</div>
+              <div style={{display:"flex",gap:8}}>
+                <button className="btn btn-primary" style={{flex:1,fontSize:12}} onClick={confirmar}>✓ Confirmar</button>
+                <button className="btn btn-ghost" style={{flex:1,fontSize:12}} onClick={cancelar}>✕ Cancelar</button>
+              </div>
+            </div>
+          )}
+
+          {loading&&(
+            <div style={{display:"flex",justifyContent:"flex-start"}}>
+              <div style={{padding:"10px 14px",borderRadius:"14px 14px 14px 4px",background:t.hover,display:"flex",gap:4,alignItems:"center"}}>
+                {[0,1,2].map(i=>(
+                  <span key={i} style={{width:6,height:6,borderRadius:"50%",background:"#8B5CF6",display:"inline-block",animation:`askbounce .8s ${i*0.15}s infinite`}}/>
+                ))}
+              </div>
+            </div>
+          )}
+          <div ref={endRef}/>
+        </div>
+
+        <div style={{padding:"10px 12px",borderTop:`1px solid ${t.border}`,display:"flex",gap:8,flexShrink:0}}>
+          <input ref={inputRef} className="inp" style={{flex:1,fontSize:13}}
+            value={input} onChange={e=>setInput(e.target.value)}
+            onKeyDown={e=>e.key==="Enter"&&!e.shiftKey&&send()}
+            placeholder="Preguntá algo o pedí una acción..."/>
+          <button className="btn btn-primary" style={{padding:"0 16px",fontSize:16,flexShrink:0}} onClick={send} disabled={loading||!input.trim()}>↑</button>
+        </div>
+      </div>
+      <style>{`@keyframes askbounce{0%,80%,100%{transform:translateY(0)}40%{transform:translateY(-5px)}}`}</style>
     </div>
   );
 }
