@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from "firebase/auth";
 import { getFirestore, doc, setDoc, onSnapshot, enableIndexedDbPersistence } from "firebase/firestore";
@@ -38,6 +38,47 @@ const manana  = () => {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 };
 const fmtFull = (d) => new Date(d + "T00:00").toLocaleDateString("es-AR", { weekday: "short", day: "2-digit", month: "short" });
+// ── Markdown renderer mínimo ─────────────────────────────────────────────────
+const inlineFormat = (text, key="") => {
+  const parts = [];
+  const re = /(\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`)/g;
+  let last = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    if (m[2]) parts.push(<strong key={key+m.index}>{m[2]}</strong>);
+    else if (m[3]) parts.push(<em key={key+m.index}>{m[3]}</em>);
+    else if (m[4]) parts.push(<code key={key+m.index} style={{background:"rgba(0,0,0,.07)",borderRadius:3,padding:"0 4px",fontFamily:"'DM Mono',monospace",fontSize:"0.9em"}}>{m[4]}</code>);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts.length ? parts : [text];
+};
+const renderMd = (text) => {
+  if (!text) return null;
+  const lines = text.split("\n");
+  const els = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^[-*] /.test(line)) {
+      const items = [];
+      while (i < lines.length && /^[-*] /.test(lines[i])) { items.push(lines[i].replace(/^[-*] /,"")); i++; }
+      els.push(<ul key={els.length} style={{paddingLeft:16,margin:"4px 0"}}>{items.map((it,j)=><li key={j} style={{marginBottom:2}}>{inlineFormat(it,j+"")}</li>)}</ul>);
+      continue;
+    }
+    if (/^\d+\. /.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\d+\. /.test(lines[i])) { items.push(lines[i].replace(/^\d+\. /,"")); i++; }
+      els.push(<ol key={els.length} style={{paddingLeft:16,margin:"4px 0"}}>{items.map((it,j)=><li key={j} style={{marginBottom:2}}>{inlineFormat(it,j+"")}</li>)}</ol>);
+      continue;
+    }
+    if (line.trim()==="") { els.push(<div key={els.length} style={{height:6}}/>); i++; continue; }
+    els.push(<div key={els.length} style={{marginBottom:2}}>{inlineFormat(line, els.length+"")}</div>);
+    i++;
+  }
+  return els;
+};
+
 // ── Markdown renderer mínimo ─────────────────────────────────────────────────
 const inlineFormat = (text, key="") => {
   const parts = [];
@@ -2983,15 +3024,15 @@ function Estadisticas({materias,promedioMat,calificaciones,config,tema:t}) {
 // ASK EDUTRACK
 // ════════════════════════════════════════════════════════════════════════════
 function AskEduTrack({materias,calificaciones,agenda,asistencia,trimestres,config,promedioMat,promedioGeneral,nomMat,upd,onClose,tema:t}) {
-  const [msgs,    setMsgs]    = React.useState([]);
-  const [input,   setInput]   = React.useState("");
-  const [loading, setLoading] = React.useState(false);
-  const [pending, setPending] = React.useState(null);
-  const endRef   = React.useRef(null);
-  const inputRef = React.useRef(null);
+  const [msgs,    setMsgs]    = useState([]);
+  const [input,   setInput]   = useState("");
+  const [loading, setLoading] = useState(false);
+  const [pending, setPending] = useState(null);
+  const endRef   = useRef(null);
+  const inputRef = useRef(null);
 
-  React.useEffect(() => { endRef.current?.scrollIntoView({behavior:"smooth"}); }, [msgs, loading]);
-  React.useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => { endRef.current?.scrollIntoView({behavior:"smooth"}); }, [msgs, loading]);
+  useEffect(() => { inputRef.current?.focus(); }, []);
 
   const buildContext = () => {
     const esNum = v => v!=="PENDIENTE"&&!isNaN(Number(v))&&v?.trim()!=="";
