@@ -79,46 +79,6 @@ const renderMd = (text) => {
   return els;
 };
 
-// ── Markdown renderer mínimo ─────────────────────────────────────────────────
-const inlineFormat = (text, key="") => {
-  const parts = [];
-  const re = /(\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`)/g;
-  let last = 0, m;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) parts.push(text.slice(last, m.index));
-    if (m[2]) parts.push(<strong key={key+m.index}>{m[2]}</strong>);
-    else if (m[3]) parts.push(<em key={key+m.index}>{m[3]}</em>);
-    else if (m[4]) parts.push(<code key={key+m.index} style={{background:"rgba(0,0,0,.07)",borderRadius:3,padding:"0 4px",fontFamily:"'DM Mono',monospace",fontSize:"0.9em"}}>{m[4]}</code>);
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) parts.push(text.slice(last));
-  return parts.length ? parts : [text];
-};
-const renderMd = (text) => {
-  if (!text) return null;
-  const lines = text.split("\n");
-  const els = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (/^[-*] /.test(line)) {
-      const items = [];
-      while (i < lines.length && /^[-*] /.test(lines[i])) { items.push(lines[i].replace(/^[-*] /,"")); i++; }
-      els.push(<ul key={els.length} style={{paddingLeft:16,margin:"4px 0"}}>{items.map((it,j)=><li key={j} style={{marginBottom:2}}>{inlineFormat(it,j+"")}</li>)}</ul>);
-      continue;
-    }
-    if (/^\d+\. /.test(line)) {
-      const items = [];
-      while (i < lines.length && /^\d+\. /.test(lines[i])) { items.push(lines[i].replace(/^\d+\. /,"")); i++; }
-      els.push(<ol key={els.length} style={{paddingLeft:16,margin:"4px 0"}}>{items.map((it,j)=><li key={j} style={{marginBottom:2}}>{inlineFormat(it,j+"")}</li>)}</ol>);
-      continue;
-    }
-    if (line.trim()==="") { els.push(<div key={els.length} style={{height:6}}/>); i++; continue; }
-    els.push(<div key={els.length} style={{marginBottom:2}}>{inlineFormat(line, els.length+"")}</div>);
-    i++;
-  }
-  return els;
-};
 
 
 // FIX: día de semana correcto para Argentina (lunes=0)
