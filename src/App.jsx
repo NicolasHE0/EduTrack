@@ -38,6 +38,7 @@ const manana  = () => {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 };
 const fmtFull = (d) => new Date(d + "T00:00").toLocaleDateString("es-AR", { weekday: "short", day: "2-digit", month: "short" });
+const esc = (s) => String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 // ── Markdown renderer mínimo ─────────────────────────────────────────────────
 const inlineFormat = (text, key="") => {
   const parts = [];
@@ -959,6 +960,7 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
                     <div style={{flex:1,minWidth:0}}>
                       <div style={{fontSize:12,color:t.text,fontWeight:600}}>{c.desc||c.tipo||"—"}</div>
                       <div style={{fontSize:10,color:t.text4}}>{c.fecha?fmtFull(c.fecha):"—"} · {TRI_LBL[(c.trimestre||1)-1]}</div>
+                      {c.obs&&<div style={{fontSize:11,color:t.text3,marginTop:3,whiteSpace:"pre-wrap"}}>💬 {c.obs}</div>}
                     </div>
                     <span style={{fontSize:11,color:t.text4}}>{c.tipo}</span>
                   </div>
@@ -1082,7 +1084,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
   const [orden,   setOrden]   = useState("fecha_desc");
   const [showAdd, setShowAdd] = useState(false);
   const [editId,  setEditId]  = useState(null);
-  const [form,    setForm]    = useState({materiaId:"",valor:"",tipo:TIPOS_EVAL[0],desc:"",fecha:today(),detalle:"",agendaId:null});
+  const [form,    setForm]    = useState({materiaId:"",valor:"",tipo:TIPOS_EVAL[0],desc:"",fecha:today(),detalle:"",obs:"",agendaId:null});
   const [showObj, setShowObj] = useState(false);
   const [objForm, setObjForm] = useState({});
   const [showCalc,setShowCalc]= useState(false);
@@ -1115,14 +1117,14 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
 
   const openAdd = () => {
     setEditId(null);
-    setForm({materiaId:"",valor:"",tipo:TIPOS_EVAL[0],desc:"",fecha:today()});
+    setForm({materiaId:"",valor:"",tipo:TIPOS_EVAL[0],desc:"",fecha:today(),detalle:"",obs:"",agendaId:null});
     setShowAdd(true);
   };
 
   const openEdit = (c) => {
     setEditId(c.id);
     const agItem = c.agendaId ? (agenda||[]).find(a=>a.id===c.agendaId) : null;
-    setForm({materiaId:c.materiaId,valor:c.valor,tipo:c.tipo||TIPOS_EVAL[0],desc:c.desc||"",fecha:c.fecha||today(),detalle:agItem?.detalle||c.detalle||"",agendaId:c.agendaId||null});
+    setForm({materiaId:c.materiaId,valor:c.valor,tipo:c.tipo||TIPOS_EVAL[0],desc:c.desc||"",fecha:c.fecha||today(),detalle:agItem?.detalle||c.detalle||"",obs:c.obs||"",agendaId:c.agendaId||null});
     setShowAdd(true);
   };
 
@@ -1346,6 +1348,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                   <div style={{flex:1,minWidth:0}}>
                     <div style={{fontSize:12,color:t.text2,fontWeight:500}}>{c.desc||c.tipo||"—"}</div>
                     <div style={{fontSize:10,color:t.text4}}>{c.tipo} · {c.fecha?fmtFull(c.fecha):"Sin fecha"}</div>
+                    {c.obs&&<div style={{fontSize:11,color:t.text3,marginTop:3,whiteSpace:"pre-wrap"}}>💬 {c.obs}</div>}
                   </div>
                 </div>
               ))}
@@ -1397,7 +1400,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
               const prom = (materias||[]).map(m=>({m,v:promedioMat(m.id,tri)}));
               const rows = calificaciones.filter(c=>c.trimestre===tri).map(c=>`
                 <tr><td>${nomMat(c.materiaId)}</td><td>${c.fecha?fmtFull(c.fecha):"—"}</td><td>${c.tipo||"—"}</td><td>${c.desc||"—"}</td>
-                <td style="font-weight:700;color:${c.valor==="PENDIENTE"?"#C2410C":!isNaN(Number(c.valor))&&Number(c.valor)>=7?"#065F46":"#991B1B"}">${c.valor}</td></tr>
+                <td style="font-weight:700;color:${c.valor==="PENDIENTE"?"#C2410C":!isNaN(Number(c.valor))&&Number(c.valor)>=7?"#065F46":"#991B1B"}">${c.valor}</td><td style="font-size:12px;color:#475569;white-space:pre-wrap">${esc(c.obs)}</td></tr>
               `).join("");
               const w = window.open("","_blank");
               w.document.write(`<!DOCTYPE html><html><head><title>EduTrack — ${TRI_LBL[tri-1]}</title>
@@ -1407,7 +1410,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                 .prom-card{border:1.5px solid #E2E8F0;border-radius:10px;padding:10px 16px;text-align:center}.prom-nombre{font-size:11px;color:#64748B}.prom-val{font-size:22px;font-weight:800;color:#0F172A}</style></head>
                 <body><h1>📊 EduTrack — ${TRI_LBL[tri-1]}</h1><h2>${config?.alumno} · ${config?.nombre} · ${config?.anio}</h2>
                 <div class="promedios">${prom.filter(x=>x.v!==null).map(x=>`<div class="prom-card"><div class="prom-nombre">${x.m.nombre}</div><div class="prom-val">${x.v.toFixed(1)}</div></div>`).join("")}</div>
-                <table><thead><tr><th>Materia</th><th>Fecha</th><th>Tipo</th><th>Descripción</th><th>Nota</th></tr></thead><tbody>${rows}</tbody></table>
+                <table><thead><tr><th>Materia</th><th>Fecha</th><th>Tipo</th><th>Descripción</th><th>Nota</th><th>Observaciones</th></tr></thead><tbody>${rows}</tbody></table>
                 <p style="font-size:11px;color:#94A3B8">Generado por EduTrack · ${new Date().toLocaleDateString("es-AR")}</p>
                 <script>window.onload=function(){window.print();}<\/script>
                 </body></html>`);
@@ -1497,6 +1500,16 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                       );
                     })()}
                   </div>
+                  <div style={{gridColumn:"1/-1"}}>
+                    <div className="lbl">
+                      Observaciones
+                      <span style={{fontSize:10,color:"#94A3B8",fontWeight:400,marginLeft:6,textTransform:"none"}}>(lo que destacó o corrigió el profesor, motivo si desaprobaste…)</span>
+                    </div>
+                    <textarea className="inp" rows={3} style={{resize:"vertical",fontFamily:"inherit"}}
+                      value={form.obs||""}
+                      onChange={e=>setForm(f=>({...f,obs:e.target.value}))}
+                      placeholder={"Ej: Destacó la prolijidad del desarrollo.\nCorregir ortografía y citar las fuentes."}/>
+                  </div>
                 </div>
                 <div style={{display:"flex",gap:8,marginTop:14}}>
                   <button className="btn btn-primary" style={{flex:1}} onClick={guardar}>{editId?"Guardar cambios":"Agregar nota"}</button>
@@ -1561,6 +1574,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                           {c.tipo&&<span>· {c.tipo}</span>}
                         </div>
                         {c.desc&&<div style={{fontSize:11,color:t.text3,marginTop:2,fontStyle:"italic"}}>{c.desc}</div>}
+                        {c.obs&&<div style={{fontSize:11,color:t.text2,marginTop:4,background:t.hover,borderLeft:"3px solid #F59E0B",borderRadius:6,padding:"4px 8px",whiteSpace:"pre-wrap"}}>💬 {c.obs}</div>}
                         {(()=>{
                           const agItem = c.agendaId ? (agenda||[]).find(a=>a.id===c.agendaId) : null;
                           const detalle = agItem?.detalle || c.detalle;
@@ -1753,6 +1767,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
   const [cargarNota, setCargarNota] = useState(null);
   const [notaVal,    setNotaVal]    = useState("");
   const [notaDesc,   setNotaDesc]   = useState("");
+  const [notaObs,    setNotaObs]    = useState("");
   const [form,    setForm]    = useState({materiaId:"",fecha:today(),tipo:"Tarea",titulo:"",tipoEval:TIPOS_EVAL[0],estado:"Pendiente",detalle:"",links:[]});
   const [mes,     setMes]     = useState(()=>today().substring(0,7));
 
@@ -1977,20 +1992,21 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
           const calVinc = calificaciones.find(c=>c.agendaId===a.id&&c.valor==="PENDIENTE");
           if (calVinc) {
             upd("calificaciones", calificaciones.map(c=>
-              c.id===calVinc.id ? {...c, valor:notaVal, desc:notaDesc, tipo:a.tipoEval||c.tipo} : c
+              c.id===calVinc.id ? {...c, valor:notaVal, desc:notaDesc, obs:notaObs, tipo:a.tipoEval||c.tipo} : c
             ));
           } else {
             upd("calificaciones",[...calificaciones,{
               id:uid(), materiaId:a.materiaId,
               trimestre:calcTri(a.fecha),
               valor:notaVal, tipo:a.tipoEval||"Evaluación",
-              desc:notaDesc, fecha:a.fecha, agendaId:a.id
+              desc:notaDesc, obs:notaObs, fecha:a.fecha, agendaId:a.id
             }]);
           }
           upd("agenda", agenda.map(x=>x.id===a.id?{...x,estado:"Evaluado"}:x));
           setCargarNota(null);
           setNotaVal("");
           setNotaDesc("");
+          setNotaObs("");
         };
         return (
           <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.55)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
@@ -2026,6 +2042,10 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                   placeholder="Ej: 8.5"
                   style={{marginBottom:12,fontSize:28,fontWeight:800,textAlign:"center",fontFamily:"'DM Mono',monospace"}}/>
               )}
+              <div className="lbl" style={{marginBottom:6}}>Observaciones <span style={{fontSize:10,color:"#94A3B8",fontWeight:400,textTransform:"none"}}>(opcional)</span></div>
+              <textarea className="inp" rows={3} value={notaObs} onChange={e=>setNotaObs(e.target.value)}
+                placeholder="Qué destacó o corrigió el profesor, motivo si desaprobaste…"
+                style={{marginBottom:12,resize:"vertical",fontFamily:"inherit"}}/>
               <button className="btn btn-primary" style={{width:"100%"}} onClick={guardarNota}>
                 Guardar nota
               </button>
@@ -3192,7 +3212,7 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
           <td style="padding:5px 8px;font-size:11px;color:#475569">${c.desc||"—"}</td>
           ${tipo==="anual"?`<td style="text-align:center;font-size:10px;color:#94A3B8">${TRI_LBL[(c.trimestre||1)-1]}</td>`:""}
           <td style="text-align:center;padding:5px 8px"><span style="display:inline-block;padding:2px 8px;border-radius:99px;font-weight:700;font-size:11px;background:${bg};color:${color}">${c.valor}</span></td>
-        </tr>`;
+        </tr>${c.obs?`<tr style="background:#FAFAFA"><td colspan="${tipo==="anual"?5:4}" style="padding:0 12px 6px 28px;font-size:10.5px;color:#475569;white-space:pre-wrap">💬 ${esc(c.obs)}</td></tr>`:""}`;
       }).join("");
       return `
         <tr style="background:#F8FAFC;border-top:2px solid #E2E8F0">
@@ -3368,6 +3388,7 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
                       <div style={{flex:1,minWidth:0}}>
                         <span style={{fontSize:11,color:t.text2}}>{c.desc||c.tipo||"—"}</span>
                         {c.tipo&&c.desc&&<span style={{fontSize:10,color:t.text4}}> · {c.tipo}</span>}
+                        {c.obs&&<div style={{fontSize:10,color:t.text3,marginTop:2,whiteSpace:"pre-wrap"}}>💬 {c.obs}</div>}
                       </div>
                       <span style={{fontSize:10,color:t.text4,fontFamily:"'DM Mono',monospace",whiteSpace:"nowrap"}}>{c.fecha?fmtFull(c.fecha):"—"}</span>
                       {tipo==="anual"&&<span style={{fontSize:9,color:t.text4,background:t.hover,padding:"1px 5px",borderRadius:99}}>{TRI_LBL[(c.trimestre||1)-1]}</span>}
