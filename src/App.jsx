@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from "firebase/auth";
-import { getFirestore, doc, setDoc, onSnapshot, enableIndexedDbPersistence } from "firebase/firestore";
+import { getFirestore, doc, setDoc, writeBatch, onSnapshot, enableIndexedDbPersistence } from "firebase/firestore";
 
 // ── Firebase ──────────────────────────────────────────────────────────────────
 const firebaseConfig = {
@@ -115,121 +115,321 @@ const INIT = {
   config:{nombre:"Mi Escuela",alumno:"Estudiante",anio:"2026",motivacion:true,darkMode:false},
 };
 
+// ── Ciclos lectivos ───────────────────────────────────────────────────────────
+// Cada ciclo (2026, 2027…) vive en su propio documento: usuarios/{uid}/ciclos/{año}
+// Lo global (config, enlaces, lista de ciclos y ciclo activo) vive en usuarios/{uid}
+const CICLO_KEYS  = ["materias","calificaciones","agenda","asistencia","asistenciaMateria","profesores","horario","trimestres","diasEspeciales","objetivos"];
+const GLOBAL_KEYS = ["config","enlaces"];
+const clone       = (x) => JSON.parse(JSON.stringify(x));
+const pickCiclo   = (d) => Object.fromEntries(CICLO_KEYS.map(k => [k, clone(d?.[k] ?? INIT[k])]));
+const CICLO_VACIO = pickCiclo({});
+const anioActual  = () => String(new Date().getFullYear());
+const esAnio      = (s) => /^\d{4}$/.test(String(s));
+
+// Crea la estructura de ciclos la primera vez (usuario nuevo) o migra los datos
+// del formato anterior. Se hace en un solo batch (atómico).
+// Los campos viejos del documento raíz NO se borran: quedan como respaldo.
+async function prepararEstructura(user, d) {
+  const rootRef = doc(db, "usuarios", user.uid);
+  const batch   = writeBatch(db);
+  if (d) {
+    const anio = esAnio(d.config?.anio) ? String(d.config.anio) : anioActual();
+    batch.set(doc(db, "usuarios", user.uid, "ciclos", anio), pickCiclo(d));
+    batch.set(rootRef, { ciclos: [anio], cicloActivo: anio }, { merge: true });
+  } else {
+    const anio = anioActual();
+    batch.set(doc(db, "usuarios", user.uid, "ciclos", anio), pickCiclo({}));
+    batch.set(rootRef, {
+      ciclos: [anio], cicloActivo: anio,
+      config: { ...INIT.config, alumno: user.displayName || "Estudiante" },
+      enlaces: [],
+    }, { merge: true });
+  }
+  await batch.commit();
+}
+
 // ── Tema claro/oscuro ─────────────────────────────────────────────────────────
 const LIGHT = {
-  bg:"#F0F4F8", card:"#ffffff", sidebar:"#ffffff", topbar:"#ffffff",
-  border:"#F1F5F9", border2:"#E2E8F0",
-  text:"#0F172A", text2:"#334155", text3:"#64748B", text4:"#94A3B8",
-  inp:"#F8FAFC", inpBorder:"#E2E8F0", inpText:"#0F172A",
-  hover:"#F1F5F9", activeNav:"#EFF6FF", activeNavText:"#2563EB",
-  rowHover:"#F8FAFC", tableHead:"#F8FAFC",
-  btnGhostBg:"transparent", btnGhostText:"#64748B", btnGhostBorder:"#E2E8F0",
-  shadow:"0 1px 3px rgba(0,0,0,.06),0 4px 16px rgba(0,0,0,.04)",
+  bg:"#F5F6FA", card:"#FFFFFF", sidebar:"#FFFFFF", topbar:"rgba(255,255,255,.86)",
+  border:"#EAECF3", border2:"#DDE1EC",
+  text:"#111827", text2:"#374151", text3:"#6B7280", text4:"#9CA3AF",
+  inp:"#F9FAFC", inpBorder:"#DDE1EC", inpText:"#111827",
+  hover:"#F1F3F9", activeNav:"#EEF2FF", activeNavText:"#4338CA",
+  rowHover:"#F8F9FC", tableHead:"#F8F9FC",
+  btnGhostBg:"transparent", btnGhostText:"#4B5563", btnGhostBorder:"#DDE1EC",
+  shadow:"0 1px 2px rgba(16,24,40,.04), 0 4px 20px rgba(16,24,40,.05)",
 };
 const DARK = {
-  bg:"#0F172A", card:"#1E293B", sidebar:"#1E293B", topbar:"#1E293B",
-  border:"#334155", border2:"#334155",
-  text:"#F1F5F9", text2:"#CBD5E1", text3:"#94A3B8", text4:"#64748B",
-  inp:"#0F172A", inpBorder:"#334155", inpText:"#F1F5F9",
-  hover:"#334155", activeNav:"#1D3461", activeNavText:"#60A5FA",
-  rowHover:"#263148", tableHead:"#162032",
-  btnGhostBg:"transparent", btnGhostText:"#94A3B8", btnGhostBorder:"#334155",
-  shadow:"0 1px 3px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.2)",
+  bg:"#0B0F1A", card:"#121827", sidebar:"#0F1422", topbar:"rgba(15,20,34,.86)",
+  border:"#1F283C", border2:"#2A3550",
+  text:"#E8ECF4", text2:"#C5CDDC", text3:"#8E9AB1", text4:"#66728B",
+  inp:"#0B0F1A", inpBorder:"#2A3550", inpText:"#E8ECF4",
+  hover:"#1A2236", activeNav:"rgba(99,102,241,.18)", activeNavText:"#A5B4FC",
+  rowHover:"#161E31", tableHead:"#0F1524",
+  btnGhostBg:"transparent", btnGhostText:"#A3AEC4", btnGhostBorder:"#2A3550",
+  shadow:"0 1px 2px rgba(0,0,0,.4), 0 6px 24px rgba(0,0,0,.28)",
 };
 
+// Colores semánticos (ok / aviso / error / info / violeta) y acento.
+// Se usan en el código como var(--ok-bg), var(--danger-fg), etc. y cambian solos en modo oscuro.
+const SEM_LIGHT = `
+  --accent:#4F46E5;--accent-hover:#4338CA;--accent-soft:#EEF2FF;--accent-ring:rgba(79,70,229,.22);
+  --ok-bg:#ECFDF5;--ok-bd:#A7F3D0;--ok-fg:#047857;
+  --warn-bg:#FFFBEB;--warn-bd:#FDE68A;--warn-fg:#B45309;
+  --danger-bg:#FEF2F2;--danger-bd:#FECACA;--danger-fg:#B91C1C;
+  --info-bg:#EFF6FF;--info-bd:#BFDBFE;--info-fg:#1D4ED8;
+  --violet-bg:#F5F3FF;--violet-bd:#DDD6FE;--violet-fg:#6D28D9;`;
+const SEM_DARK = `
+  --accent:#6366F1;--accent-hover:#7478F7;--accent-soft:rgba(99,102,241,.16);--accent-ring:rgba(129,140,248,.32);
+  --ok-bg:rgba(16,185,129,.14);--ok-bd:rgba(16,185,129,.38);--ok-fg:#6EE7B7;
+  --warn-bg:rgba(245,158,11,.14);--warn-bd:rgba(245,158,11,.38);--warn-fg:#FCD34D;
+  --danger-bg:rgba(239,68,68,.14);--danger-bd:rgba(239,68,68,.4);--danger-fg:#FCA5A5;
+  --info-bg:rgba(59,130,246,.15);--info-bd:rgba(59,130,246,.4);--info-fg:#93C5FD;
+  --violet-bg:rgba(139,92,246,.17);--violet-bd:rgba(139,92,246,.42);--violet-fg:#C4B5FD;`;
+
+// ── Íconos (SVG de línea, sin dependencias) ───────────────────────────────────
+const ICONS = {
+  dashboard: '<rect width="7" height="9" x="3" y="3" rx="1.5"/><rect width="7" height="5" x="14" y="3" rx="1.5"/><rect width="7" height="9" x="14" y="12" rx="1.5"/><rect width="7" height="5" x="3" y="16" rx="1.5"/>',
+  book:      '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+  chart:     '<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  calendar:  '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>',
+  userCheck: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/>',
+  users:     '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  clock:     '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  trending:  '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+  file:      '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  sliders:   '<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>',
+  moon:      '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  sun:       '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  logout:    '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>',
+  menu:      '<line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/>',
+  cap:       '<path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>',
+  folder:    '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  award:     '<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>',
+  list:      '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+  sparkles:  '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
+  cloud:     '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+  alert:     '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+};
+function Icon({ name, size = 18, stroke = 1.9, style }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+      style={{ flexShrink: 0, ...style }} dangerouslySetInnerHTML={{ __html: ICONS[name] || "" }}/>
+  );
+}
+
+function Avatar({ user, size = 28, onClick }) {
+  const inicial = (user?.displayName || user?.email || "?").trim().charAt(0).toUpperCase();
+  const base = { width: size, height: size, borderRadius: "50%", flexShrink: 0, cursor: onClick ? "pointer" : "default" };
+  return user?.photoURL
+    ? <img src={user.photoURL} alt="" referrerPolicy="no-referrer" onClick={onClick} style={{ ...base, objectFit: "cover" }}/>
+    : <div onClick={onClick} style={{ ...base, display: "grid", placeItems: "center", background: "var(--accent)", color: "#fff", fontSize: size * 0.42, fontWeight: 700 }}>{inicial}</div>;
+}
+
 // ── Global CSS ────────────────────────────────────────────────────────────────
-const makeCSS = (t) => `
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,300..700&family=DM+Mono:wght@400;500&display=swap');
-*{box-sizing:border-box;margin:0;padding:0;}
-::-webkit-scrollbar{width:5px;height:5px;}
-::-webkit-scrollbar-track{background:${t.border};}
-::-webkit-scrollbar-thumb{background:${t.text4};border-radius:3px;}
+const makeCSS = (t, dark = false) => `
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..800;1,9..40,300..700&family=DM+Mono:wght@400;500&display=swap');
+:root{
+  ${dark ? SEM_DARK : SEM_LIGHT}
+  --bg:${t.bg};--card:${t.card};--hover:${t.hover};--border:${t.border};--border2:${t.border2};
+  --text:${t.text};--text2:${t.text2};--text3:${t.text3};--text4:${t.text4};
+  color-scheme:${dark ? "dark" : "light"};
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+html,body,#root{min-height:100%;background:${t.bg};}
+body{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;}
+::-webkit-scrollbar{width:9px;height:9px;}
+::-webkit-scrollbar-track{background:transparent;}
+::-webkit-scrollbar-thumb{background:${t.border2};border-radius:99px;border:2px solid transparent;background-clip:content-box;}
+::-webkit-scrollbar-thumb:hover{background:${t.text4};background-clip:content-box;}
 input,select,textarea,button{font-family:inherit;color:${t.inpText};}
 button{cursor:pointer;}
-.card{background:${t.card};border-radius:16px;box-shadow:${t.shadow};padding:20px;}
-.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:11px;font-weight:600;}
+input[type=checkbox]{accent-color:var(--accent);}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
+
+/* Tarjetas, badges y botones */
+.card{background:${t.card};border:1px solid ${t.border};border-radius:18px;box-shadow:${t.shadow};padding:20px;}
+.badge{display:inline-block;padding:3px 10px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:.01em;}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:99px;font-size:11px;font-weight:600;}
-.btn{padding:8px 16px;border-radius:10px;border:none;font-size:13px;font-weight:600;transition:all .15s;white-space:nowrap;}
-.btn-primary{background:#3B82F6;color:#fff;} .btn-primary:hover{background:#2563EB;}
-.btn-ghost{background:${t.btnGhostBg};color:${t.btnGhostText};border:1.5px solid ${t.btnGhostBorder};} .btn-ghost:hover{border-color:${t.text4};background:${t.hover};}
-.btn-danger{background:#FEE2E2;color:#DC2626;border:none;} .btn-danger:hover{background:#FECACA;}
-.inp{width:100%;padding:9px 12px;border-radius:10px;border:1.5px solid ${t.inpBorder};font-size:13px;outline:none;transition:border .15s;background:${t.inp};color:${t.inpText};}
-.inp:focus{border-color:#3B82F6;background:${t.card};}
+.btn{padding:9px 16px;border-radius:11px;border:1px solid transparent;font-size:13px;font-weight:600;line-height:1.25;transition:background .15s,border-color .15s,transform .1s,box-shadow .15s,color .15s;white-space:nowrap;}
+.btn:active{transform:scale(.97);}
+.btn:disabled{opacity:.5;cursor:not-allowed;}
+.btn-primary{background:var(--accent);color:#fff;box-shadow:0 1px 2px rgba(79,70,229,.35),inset 0 1px 0 rgba(255,255,255,.14);}
+.btn-primary:hover{background:var(--accent-hover);}
+.btn-ghost{background:${t.btnGhostBg};color:${t.btnGhostText};border-color:${t.btnGhostBorder};}
+.btn-ghost:hover{background:${t.hover};border-color:${t.text4};color:${t.text};}
+.btn-danger{background:var(--danger-bg);color:var(--danger-fg);}
+.btn-danger:hover{border-color:var(--danger-bd);}
+.icon-btn{width:34px;height:34px;border-radius:10px;border:1px solid transparent;background:none;color:${t.text3};display:inline-grid;place-items:center;transition:background .15s,color .15s;flex-shrink:0;}
+.icon-btn:hover{background:${t.hover};color:${t.text};}
+
+/* Formularios */
+.inp{width:100%;padding:10px 12px;border-radius:11px;border:1px solid ${t.inpBorder};font-size:13px;outline:none;transition:border-color .15s,box-shadow .15s;background-color:${t.inp};color:${t.inpText};}
+.inp:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-ring);background-color:${t.card};}
+.inp::placeholder{color:${t.text4};}
 .inp option{background:${t.card};color:${t.inpText};}
-.lbl{font-size:11px;font-weight:600;color:${t.text3};text-transform:uppercase;letter-spacing:.05em;margin-bottom:5px;}
+select.inp{appearance:none;-webkit-appearance:none;padding-right:30px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239CA3AF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;}
+.lbl{font-size:11px;font-weight:700;color:${t.text3};text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;}
 .rw{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;}
-.sec-title{font-size:20px;font-weight:700;color:${t.text};margin-bottom:4px;}
-.sec-sub{font-size:13px;color:${t.text3};margin-bottom:18px;}
-table{width:100%;border-collapse:collapse;}
-th{text-align:left;font-size:11px;font-weight:700;color:${t.text4};text-transform:uppercase;letter-spacing:.06em;padding:8px 12px;border-bottom:1.5px solid ${t.border};background:${t.tableHead};}
-td{padding:10px 12px;font-size:13px;color:${t.text2};border-bottom:1px solid ${t.border};}
-tr:last-child td{border-bottom:none;} tr:hover td{background:${t.rowHover};}
-.nav-item{display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:10px;cursor:pointer;transition:all .15s;font-size:13px;font-weight:500;color:${t.text3};border:none;background:none;width:100%;text-align:left;}
-.nav-item:hover{background:${t.hover};color:${t.text};} .nav-item.active{background:${t.activeNav};color:${t.activeNavText};font-weight:700;}
-.sidebar{width:220px;background:${t.sidebar};display:flex;flex-direction:column;border-right:1.5px solid ${t.border};padding:20px 12px;gap:2px;position:fixed;top:0;left:0;height:100vh;z-index:200;overflow-y:auto;transition:transform .25s ease;}
-.main-wrap{margin-left:220px;min-height:100vh;background:${t.bg};}
-.topbar{display:none;position:fixed;top:0;left:0;right:0;height:56px;background:${t.topbar};border-bottom:1.5px solid ${t.border};z-index:199;align-items:center;padding:0 14px;gap:10px;}
-.page-body{padding:28px 28px 60px;}
-.overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:198;}
-.bottom-nav{display:none;position:fixed;bottom:0;left:0;right:0;background:${t.topbar};border-top:1.5px solid ${t.border};z-index:200;padding:4px 0 env(safe-area-inset-bottom,4px);}
-.bn-inner{display:flex;justify-content:space-around;}
-.bn-item{display:flex;flex-direction:column;align-items:center;gap:1px;padding:5px 8px;border-radius:8px;cursor:pointer;border:none;background:none;flex:1;font-size:9px;font-weight:600;color:${t.text4};transition:color .15s;}
-.bn-item.active{color:#3B82F6;}
-.bn-icon{font-size:19px;line-height:1;}
-.tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+.info-box{background:var(--info-bg);border:1px solid var(--info-bd);border-radius:12px;padding:10px 14px;font-size:12px;color:var(--info-fg);line-height:1.5;}
+
+/* Títulos */
+.sec-title{display:flex;align-items:center;gap:12px;font-size:24px;font-weight:800;letter-spacing:-.03em;color:${t.text};margin-bottom:6px;}
+.sec-ic{width:36px;height:36px;border-radius:12px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;flex-shrink:0;}
+.sec-sub{font-size:13.5px;color:${t.text3};margin-bottom:22px;line-height:1.5;}
+
+/* Tablas */
+table{width:100%;border-collapse:separate;border-spacing:0;}
+th{text-align:left;font-size:11px;font-weight:700;color:${t.text4};text-transform:uppercase;letter-spacing:.06em;padding:10px 12px;border-bottom:1px solid ${t.border};background:${t.tableHead};}
+th:first-child{border-top-left-radius:10px;} th:last-child{border-top-right-radius:10px;}
+td{padding:12px;font-size:13px;color:${t.text2};border-bottom:1px solid ${t.border};}
+tr:last-child td{border-bottom:none;}
+tr:hover td{background:${t.rowHover};}
+
+/* Navegación */
+.sidebar{width:248px;background:${t.sidebar};display:flex;flex-direction:column;border-right:1px solid ${t.border};padding:18px 14px;gap:2px;position:fixed;top:0;left:0;height:100vh;height:100dvh;z-index:200;overflow-y:auto;transition:transform .25s ease;}
+.main-wrap{margin-left:248px;min-height:100vh;background:${t.bg};}
+.brand{display:flex;align-items:center;gap:11px;padding:2px 6px 16px;}
+.brand-logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#4F46E5,#8B5CF6);display:grid;place-items:center;color:#fff;box-shadow:0 6px 16px rgba(79,70,229,.32);flex-shrink:0;}
+.brand-name{font-size:17px;font-weight:800;letter-spacing:-.02em;color:${t.text};line-height:1.15;}
+.brand-sub{font-size:11.5px;color:${t.text4};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ciclo-box{margin:2px 0 12px;padding:10px 10px 12px;border-radius:14px;background:${t.hover};border:1px solid ${t.border};}
+.nav-item{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:12px;font-size:13.5px;font-weight:500;color:${t.text3};border:none;background:none;width:100%;text-align:left;transition:background .15s,color .15s;position:relative;}
+.nav-item:hover{background:${t.hover};color:${t.text};}
+.nav-item.active{background:${t.activeNav};color:${t.activeNavText};font-weight:700;}
+.nav-item.active::before{content:"";position:absolute;left:-14px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--accent);}
+.side-foot{margin-top:auto;padding-top:14px;display:flex;flex-direction:column;gap:10px;}
+.saving-row{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ok-fg);padding:0 6px;}
+.user-card{display:flex;align-items:center;gap:8px;padding:8px;border-radius:14px;background:${t.hover};border:1px solid ${t.border};}
+.user-name{font-size:12.5px;font-weight:700;color:${t.text};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.user-sub{font-size:10.5px;color:${t.text4};display:flex;align-items:center;gap:4px;}
+.topbar{display:none;position:fixed;top:0;left:0;right:0;height:calc(56px + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) 12px 0;background:${t.topbar};-webkit-backdrop-filter:saturate(180%) blur(14px);backdrop-filter:saturate(180%) blur(14px);border-bottom:1px solid ${t.border};z-index:199;align-items:center;gap:8px;}
+.topbar-title{flex:1;display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;color:${t.text};min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.topbar-ciclo{font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;background:var(--accent-soft);color:${t.activeNavText};font-family:'DM Mono',monospace;}
+.page-body{padding:32px 36px 64px;max-width:1280px;margin:0 auto;}
+.overlay{display:none;position:fixed;inset:0;background:rgba(8,12,24,.5);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);z-index:198;}
+.bottom-nav{display:none;position:fixed;bottom:0;left:0;right:0;background:${t.topbar};-webkit-backdrop-filter:saturate(180%) blur(14px);backdrop-filter:saturate(180%) blur(14px);border-top:1px solid ${t.border};z-index:200;padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px));}
+.bn-inner{display:flex;justify-content:space-around;gap:2px;}
+.bn-item{display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px 2px;border:none;background:none;flex:1;font-size:10px;font-weight:600;color:${t.text4};transition:color .15s;}
+.bn-ic{width:46px;height:28px;display:grid;place-items:center;border-radius:99px;transition:background .2s;}
+.bn-item.active{color:${t.activeNavText};}
+.bn-item.active .bn-ic{background:var(--accent-soft);}
+
+/* Ciclos lectivos */
+.banner-ciclo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--warn-bg);border:1px solid var(--warn-bd);color:var(--warn-fg);border-radius:14px;padding:10px 14px;margin-bottom:16px;font-size:13px;font-weight:600;}
+.banner-ciclo .btn{margin-left:auto;}
+.ciclo-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;border:1px solid ${t.border};background:${t.hover};}
+.ciclo-row.active{border-color:var(--accent);background:var(--accent-soft);}
+.ciclo-year{font-family:'DM Mono',monospace;font-weight:700;font-size:18px;color:${t.text};letter-spacing:-.02em;}
+
+/* Dashboard */
+.hero{position:relative;overflow:hidden;border-radius:22px;padding:24px 26px;margin-bottom:16px;color:#fff;background:linear-gradient(120deg,#4338CA 0%,#6D28D9 55%,#9333EA 100%);box-shadow:0 14px 34px rgba(79,70,229,.26);}
+.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.09);pointer-events:none;}
+.hero::before{width:230px;height:230px;right:-60px;top:-100px;}
+.hero::after{width:150px;height:150px;right:110px;bottom:-90px;}
+.hero-hello{font-size:26px;font-weight:800;letter-spacing:-.03em;line-height:1.2;}
+.hero-date{font-size:13px;opacity:.82;margin-top:5px;}
+.hero-date::first-letter{text-transform:uppercase;}
+.hero-quote{margin-top:16px;font-size:13px;opacity:.95;font-style:italic;display:flex;gap:8px;align-items:center;max-width:620px;line-height:1.45;}
+.kpi{padding:15px 16px;display:flex;flex-direction:column;gap:8px;}
+.kpi-top{display:flex;justify-content:space-between;align-items:center;gap:6px;}
+.kpi-label{line-height:1.25;font-size:10.5px;font-weight:700;color:${t.text4};text-transform:uppercase;letter-spacing:.06em;}
+.kpi-ic{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;flex-shrink:0;}
+.kpi-val{font-family:'DM Mono',monospace;font-weight:700;line-height:1;letter-spacing:-.03em;}
+.kpi-sub{font-size:11px;color:${t.text4};min-height:14px;}
+
+/* Grillas */
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
 .gkpi{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;}
 .gcals{display:grid;grid-template-columns:1fr 260px;gap:16px;}
 .gasist{display:grid;grid-template-columns:260px 1fr;gap:16px;}
+.tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;}
 .saving-dot{width:7px;height:7px;border-radius:50%;background:#10B981;display:inline-block;animation:pulse 1.5s infinite;}
+
+/* Modales (en el celular se muestran como hoja desde abajo) */
+.modal-bg{position:fixed;inset:0;background:rgba(8,12,24,.55);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px;animation:fadeIn .15s ease;}
+.modal{background:${t.card};border:1px solid ${t.border};border-radius:22px;padding:22px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,.3);animation:popIn .18s ease;}
+
+/* Pantalla de login / carga */
+.login-wrap{min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(900px 500px at 12% -10%,rgba(99,102,241,.28),transparent 60%),radial-gradient(700px 480px at 100% 110%,rgba(168,85,247,.22),transparent 60%),${t.bg};}
+.login-card{width:100%;max-width:400px;background:${t.card};border:1px solid ${t.border};border-radius:26px;box-shadow:0 24px 70px rgba(30,27,75,.2);padding:40px 32px 28px;text-align:center;animation:popIn .3s ease;}
+.login-logo{width:64px;height:64px;border-radius:20px;margin:0 auto 18px;box-shadow:0 12px 28px rgba(79,70,229,.38);}
+.login-title{font-size:28px;font-weight:800;letter-spacing:-.03em;color:${t.text};}
+.login-sub{font-size:14px;color:${t.text3};line-height:1.55;margin:8px 0 28px;}
+.login-google{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:13px 20px;font-size:14px;background:${t.card};color:${t.text};border-color:${t.border2};box-shadow:0 1px 2px rgba(16,24,40,.06);}
+.login-google:hover{background:${t.hover};}
+.login-foot{margin-top:22px;font-size:11.5px;color:${t.text4};display:flex;gap:6px;align-items:center;justify-content:center;line-height:1.4;}
+.load-box{display:flex;flex-direction:column;align-items:center;gap:12px;color:${t.text3};font-size:13px;padding:48px 0;text-align:center;}
+.spinner{width:28px;height:28px;border-radius:50%;border:3px solid ${t.border2};border-top-color:var(--accent);animation:spin .8s linear infinite;display:inline-block;}
+
+/* Animaciones */
 @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.25;}}
-.info-box{background:#EFF6FF;border:1.5px solid #BFDBFE;border-radius:10px;padding:10px 14px;font-size:12px;color:#1E40AF;}
+@keyframes spin{to{transform:rotate(360deg);}}
+@keyframes fadeIn{from{opacity:0;}to{opacity:1;}}
+@keyframes popIn{from{opacity:0;transform:translateY(8px) scale(.98);}to{opacity:1;transform:none;}}
+@keyframes sheetUp{from{transform:translateY(40px);opacity:.6;}to{transform:none;opacity:1;}}
+@keyframes pageIn{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}
+.page-body>*{animation:pageIn .28s ease;}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;}}
+
+@media(max-width:1100px){
+  .gkpi{grid-template-columns:repeat(3,1fr);}
+}
 @media(max-width:768px){
-  .sidebar{transform:translateX(-100%);}
-  .sidebar.open{transform:translateX(0);}
+  .sidebar{transform:translateX(-100%);box-shadow:none;width:272px;padding-top:calc(18px + env(safe-area-inset-top,0px));}
+  .sidebar.open{transform:translateX(0);box-shadow:0 0 60px rgba(0,0,0,.35);}
   .overlay.open{display:block;}
   .main-wrap{margin-left:0;}
   .topbar{display:flex;}
-  .page-body{padding:64px 12px 76px;}
+  .page-body{padding:calc(68px + env(safe-area-inset-top,0px)) 14px calc(92px + env(safe-area-inset-bottom,0px));}
   .bottom-nav{display:block;}
-  .g2{grid-template-columns:1fr;}
-  .gkpi{grid-template-columns:repeat(2,1fr);}
-  .gcals{grid-template-columns:1fr;}
-  .gasist{grid-template-columns:1fr;}
-  .sec-title{font-size:17px;}
-  .card{padding:12px;}
-  .btn{padding:7px 10px;font-size:12px;}
-  th,td{padding:6px 8px;font-size:11px;}
+  .g2,.gcals,.gasist{grid-template-columns:1fr;}
+  .gkpi{grid-template-columns:repeat(2,1fr);gap:10px;}
+  .gkpi>*:last-child:nth-child(odd){grid-column:1/-1;}
+  .sec-title{font-size:20px;gap:10px;}
+  .sec-ic{width:32px;height:32px;border-radius:10px;}
+  .sec-sub{font-size:13px;margin-bottom:16px;}
+  .card{padding:14px;border-radius:16px;}
+  .btn{padding:9px 12px;font-size:12.5px;min-height:38px;}
+  th,td{padding:8px 8px;font-size:12px;}
   .hm{display:none!important;}
-  .inp{padding:8px 10px;font-size:13px;}
-  select.inp{max-width:100%;}
+  .inp{padding:10px 12px;font-size:16px;}
   .rw{gap:8px;}
   .lbl{font-size:10px;}
+  .hero{padding:18px 18px;border-radius:20px;}
+  .hero-hello{font-size:21px;}
+  .kpi{padding:13px 13px;}
+  .modal-bg{align-items:flex-end;padding:0;}
+  .modal{max-width:none!important;border-radius:24px 24px 0 0;border-bottom:none;max-height:92vh;max-height:92dvh;padding:20px 18px calc(24px + env(safe-area-inset-bottom,0px));animation:sheetUp .24s cubic-bezier(.2,.8,.2,1);}
+  .modal::before{content:"";display:block;width:40px;height:4px;border-radius:99px;background:${t.border2};margin:-8px auto 14px;}
 }
-@media(max-width:480px){
-  .gkpi{grid-template-columns:repeat(2,1fr);}
+@media print{
+  .sidebar,.topbar,.bottom-nav,.overlay{display:none!important;}
+  .main-wrap{margin-left:0;}
+  .page-body{padding:0;max-width:none;}
+  .card{box-shadow:none;}
 }
 `;
 
 // ════════════════════════════════════════════════════════════════════════════
 // LOGIN
 // ════════════════════════════════════════════════════════════════════════════
-function LoginScreen({ onLogin, loading, tema }) {
-  const t = tema;
+function LoginScreen({ onLogin, loading }) {
   return (
-    <div style={{minHeight:"100vh",background:t.bg,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
-      <div style={{background:t.card,borderRadius:20,boxShadow:t.shadow,maxWidth:380,width:"100%",textAlign:"center",padding:"44px 36px"}}>
-        <div style={{fontSize:52,marginBottom:10}}>🎓</div>
-        <div style={{fontSize:26,fontWeight:800,color:t.text,marginBottom:6,letterSpacing:"-.02em"}}>EduTrack</div>
-        <div style={{fontSize:13,color:t.text3,marginBottom:32}}>Tu gestor escolar personal · sincronizado ☁️</div>
+    <div className="login-wrap">
+      <div className="login-card">
+        <div className="brand-logo login-logo"><Icon name="cap" size={32} stroke={1.7}/></div>
+        <div className="login-title">EduTrack</div>
+        <div className="login-sub">Tu gestor escolar personal. Notas, agenda y asistencia en un solo lugar, sincronizado en todos tus dispositivos.</div>
         {loading
-          ? <div style={{color:t.text3,fontSize:13}}>Iniciando sesión...</div>
-          : <button className="btn" style={{width:"100%",background:t.card,color:t.text2,border:`1.5px solid ${t.border2}`,display:"flex",alignItems:"center",justifyContent:"center",gap:10,padding:"12px 20px",fontSize:14}} onClick={onLogin}>
+          ? <div className="load-box" style={{padding:"10px 0"}}><span className="spinner"/>Iniciando sesión…</div>
+          : <button className="btn login-google" onClick={onLogin}>
               <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.16C6.51 42.68 14.62 48 24 48z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.16C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.33 2.56 13.22l7.98 6.16C12.43 13.72 17.74 9.5 24 9.5z"/></svg>
               Ingresar con Google
             </button>
         }
-        <div style={{marginTop:20,fontSize:11,color:t.text4}}>Tus datos se sincronizan entre todos tus dispositivos.</div>
+        <div className="login-foot"><Icon name="cloud" size={14}/> Tus datos se guardan en tu cuenta y también funcionan sin conexión.</div>
       </div>
     </div>
   );
@@ -242,11 +442,22 @@ export default function App() {
   const [user,         setUser]         = useState(null);
   const [authLoading,  setAuthLoading]  = useState(true);
   const [loginLoading, setLoginLoading] = useState(false);
-  const [data,         setData]         = useState(INIT);
+  const [glob,         setGlob]         = useState({ config: INIT.config, enlaces: [] });   // datos globales
+  const [ciclos,       setCiclos]       = useState([]);                                     // ["2026","2027"]
+  const [cicloActivo,  setCicloActivo]  = useState(null);
+  const [cycle,        setCycle]        = useState(CICLO_VACIO);                            // datos del ciclo activo
+  const [cycleReady,   setCycleReady]   = useState(false);
   const [saving,       setSaving]       = useState(false);
   const [tab,          setTab]          = useState("dashboard");
   const [sideOpen,     setSideOpen]     = useState(false);
-  const saveTimer = useMemo(() => ({t:null}), []);
+  const [darkPref]                      = useState(() => { try { return localStorage.getItem("et_dark") === "1"; } catch(_) { return false; } });
+
+  // Refs: última versión de los datos + escrituras pendientes (guardado con debounce)
+  const cycleRef = useRef(CICLO_VACIO);
+  const globRef  = useRef({ config: INIT.config, enlaces: [] });
+  const pend     = useRef({});        // { cycle: {anio, data}, glob: {...} }
+  const timer    = useRef(null);
+  const migrando = useRef(false);
 
   // ── Hooks SIEMPRE arriba, antes de cualquier return ──
   useEffect(() => onAuthStateChanged(auth, u => { setUser(u); setAuthLoading(false); }), []);
@@ -258,28 +469,97 @@ export default function App() {
     }).catch(() => {}); // ignorar errores silenciosamente
   }, []);
 
+  // Documento raíz: lista de ciclos, ciclo activo, configuración y enlaces
   useEffect(() => {
     if (!user) return;
-    const ref = doc(db, "usuarios", user.uid);
-    return onSnapshot(ref, snap => {
-      if (snap.exists()) setData(prev => ({...INIT,...prev,...snap.data()}));
-    });
+    const rootRef = doc(db, "usuarios", user.uid);
+    return onSnapshot(rootRef, { includeMetadataChanges: true }, snap => {
+      const d = snap.exists() ? snap.data() : null;
+      if (!d || !Array.isArray(d.ciclos) || d.ciclos.length === 0) {
+        // Usuario nuevo o datos del formato anterior: se prepara/migra la estructura,
+        // pero solo con datos confirmados por el servidor (nunca desde la caché offline).
+        if (!snap.metadata.fromCache && !migrando.current) {
+          migrando.current = true;
+          prepararEstructura(user, d).catch(e => { console.error(e); migrando.current = false; });
+        }
+        return;
+      }
+      const lista = [...d.ciclos].sort();
+      setCiclos(lista);
+      setCicloActivo(lista.includes(d.cicloActivo) ? d.cicloActivo : lista[lista.length - 1]);
+      if (!pend.current.glob) {
+        const g = { config: { ...INIT.config, ...(d.config || {}) }, enlaces: d.enlaces || [] };
+        globRef.current = g; setGlob(g);
+      }
+    }, err => console.error(err));
   }, [user]);
 
-  const save = useCallback((nd) => {
-    if (!user) return;
-    clearTimeout(saveTimer.t);
+  // Datos del ciclo activo
+  useEffect(() => {
+    if (!user || !cicloActivo) return;
+    setCycleReady(false);
+    const ref = doc(db, "usuarios", user.uid, "ciclos", cicloActivo);
+    return onSnapshot(ref, { includeMetadataChanges: true }, snap => {
+      if (snap.exists()) {
+        if (!pend.current.cycle) { const c = pickCiclo(snap.data()); cycleRef.current = c; setCycle(c); }
+        setCycleReady(true);
+      } else if (!snap.metadata.fromCache) {
+        // Ciclo listado pero sin documento (no debería pasar): se crea vacío
+        const c = pickCiclo({}); cycleRef.current = c; setCycle(c); setCycleReady(true);
+        setDoc(ref, c).catch(console.error);
+      }
+    }, err => console.error(err));
+  }, [user, cicloActivo]);
+
+  // Guardado: junta los cambios y escribe 0,9 s después del último
+  const flush = useCallback(() => {
+    clearTimeout(timer.current); timer.current = null;
+    const p = pend.current; pend.current = {};
+    if (!user || (!p.cycle && !p.glob)) return Promise.resolve();
+    const tareas = [];
+    if (p.cycle) tareas.push(setDoc(doc(db, "usuarios", user.uid, "ciclos", p.cycle.anio), p.cycle.data));
+    if (p.glob)  tareas.push(setDoc(doc(db, "usuarios", user.uid), p.glob, { merge: true }));
+    return Promise.all(tareas)
+      .catch(e => console.error(e))
+      .then(() => { if (!pend.current.cycle && !pend.current.glob) setSaving(false); });
+  }, [user]);
+
+  const queue = useCallback((parte, payload) => {
+    pend.current = { ...pend.current, [parte]: payload };
     setSaving(true);
-    saveTimer.t = setTimeout(async () => {
-      try { await setDoc(doc(db,"usuarios",user.uid), nd, {merge:true}); }
-      catch(e) { console.error(e); }
-      setSaving(false);
-    }, 900);
-  }, [user]);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(flush, 900);
+  }, [flush]);
 
+  // Si la pestaña se oculta o se cierra, guardar lo pendiente de inmediato
+  useEffect(() => {
+    const alOcultar = () => { if (document.visibilityState === "hidden") flush(); };
+    document.addEventListener("visibilitychange", alOcultar);
+    window.addEventListener("pagehide", flush);
+    return () => { document.removeEventListener("visibilitychange", alOcultar); window.removeEventListener("pagehide", flush); };
+  }, [flush]);
+
+  // upd(clave, valor): las claves globales (config, enlaces) van al documento raíz;
+  // todo lo demás se guarda en el ciclo activo.
   const upd = useCallback((key, val) => {
-    setData(prev => { const next={...prev,[key]:val}; save(next); return next; });
-  }, [save]);
+    if (GLOBAL_KEYS.includes(key)) {
+      if (key === "config") { const { anio, ...resto } = val || {}; val = resto; }  // el año sale del ciclo activo
+      const next = { ...globRef.current, [key]: val };
+      globRef.current = next; setGlob(next);
+      queue("glob", next);
+    } else {
+      const next = { ...cycleRef.current, [key]: val };
+      cycleRef.current = next; setCycle(next);
+      queue("cycle", { anio: cicloActivo, data: next });
+    }
+  }, [queue, cicloActivo]);
+
+  // Datos "planos" para las pantallas (igual que antes), con el año tomado del ciclo activo
+  const data = useMemo(() => ({
+    ...cycle,
+    config: { ...glob.config, anio: cicloActivo || anioActual() },
+    enlaces: glob.enlaces,
+  }), [cycle, glob, cicloActivo]);
 
   // ── Notificaciones del navegador ──────────────────────────────────────────
   const pedirPermiso = useCallback(async () => {
@@ -344,8 +624,12 @@ export default function App() {
   }, [user, data.agenda, data.materias, enviarNotif]);
 
   const {materias,calificaciones,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores} = data;
-  const darkMode = config?.darkMode || false;
+  // Hasta que cargan los datos de la cuenta se usa la última preferencia guardada en este dispositivo
+  const darkMode = cicloActivo ? !!config?.darkMode : darkPref;
   const tema = darkMode ? DARK : LIGHT;
+  useEffect(() => {
+    if (cicloActivo) { try { localStorage.setItem("et_dark", config?.darkMode ? "1" : "0"); } catch(_) {} }
+  }, [cicloActivo, config?.darkMode]);
 
   const redondearMedio = (v) => Math.ceil(v * 2) / 2;
 
@@ -419,99 +703,179 @@ export default function App() {
   const logout = async () => { if(window.confirm("¿Cerrar sesión?")) await signOut(auth); };
   const toggleDark = () => upd("config", {...config, darkMode: !darkMode});
 
-  // ── Returns condicionales DESPUÉS de todos los hooks ──
-  if (authLoading) return (
-    <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:LIGHT.bg,flexDirection:"column",gap:12}}>
-      <div style={{fontSize:40}}>🎓</div>
-      <div style={{fontSize:13,color:"#64748B"}}>Cargando EduTrack...</div>
-    </div>
-  );
+  // ── Gestión de ciclos lectivos ──
+  const cambiarCiclo = (anio) => {
+    if (!user || anio === cicloActivo || !ciclos.includes(anio)) return;
+    flush();   // asegura que lo pendiente se guarde en el ciclo de origen
+    setDoc(doc(db, "usuarios", user.uid), { cicloActivo: anio }, { merge: true }).catch(console.error);
+    setCicloActivo(anio);
+    setSideOpen(false);
+  };
 
-  if (!user) return (
+  // Devuelve un texto de error, o null si se creó bien
+  const crearCiclo = (anio, copiar) => {
+    anio = String(anio).trim();
+    if (!esAnio(anio))         return "Ingresá un año de 4 dígitos (ej: 2027).";
+    if (ciclos.includes(anio)) return `El ciclo ${anio} ya existe.`;
+    flush();
+    const actual = cycleRef.current;
+    const nuevo  = pickCiclo({});
+    nuevo.materias = copiar ? clone(actual.materias || []) : [];
+    if (copiar) { nuevo.profesores = clone(actual.profesores || []); nuevo.horario = clone(actual.horario || []); }
+    const lista = [...ciclos, anio].sort();
+    const batch = writeBatch(db);
+    batch.set(doc(db, "usuarios", user.uid, "ciclos", anio), nuevo);
+    batch.set(doc(db, "usuarios", user.uid), { ciclos: lista, cicloActivo: anio }, { merge: true });
+    batch.commit().catch(console.error);
+    setCiclos(lista); setCicloActivo(anio);
+    return null;
+  };
+
+  const eliminarCiclo = (anio) => {
+    if (anio === cicloActivo || ciclos.length <= 1 || !ciclos.includes(anio)) return;
+    const lista = ciclos.filter(c => c !== anio);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, "usuarios", user.uid, "ciclos", anio));
+    batch.set(doc(db, "usuarios", user.uid), { ciclos: lista }, { merge: true });
+    batch.commit().catch(console.error);
+    setCiclos(lista);
+  };
+
+  // Resetea SOLO el ciclo activo (los demás ciclos no se tocan)
+  const resetCiclo = () => {
+    const nd = pickCiclo({});
+    cycleRef.current = nd; setCycle(nd);
+    queue("cycle", { anio: cicloActivo, data: nd });
+  };
+
+  // ── Returns condicionales DESPUÉS de todos los hooks ──
+  if (authLoading || (user && !cicloActivo)) return (
     <>
-      <style>{makeCSS(LIGHT)}</style>
-      <LoginScreen onLogin={login} loading={loginLoading} tema={LIGHT}/>
+      <style>{makeCSS(tema, darkMode)}</style>
+      <div className="login-wrap" style={{fontFamily:"'DM Sans','Segoe UI',sans-serif"}}>
+        <div className="load-box">
+          <div className="brand-logo" style={{width:52,height:52,borderRadius:16}}><Icon name="cap" size={26} stroke={1.7}/></div>
+          <span className="spinner"/>
+          <div>Cargando EduTrack…</div>
+          <div style={{fontSize:11,color:tema.text4}}>Si tarda mucho, revisá tu conexión.</div>
+        </div>
+      </div>
     </>
   );
 
+  if (!user) return (
+    <div style={{fontFamily:"'DM Sans','Segoe UI',sans-serif"}}>
+      <style>{makeCSS(tema, darkMode)}</style>
+      <LoginScreen onLogin={login} loading={loginLoading}/>
+    </div>
+  );
+
   const PAGES = [
-    {id:"dashboard",icon:"⊞",label:"Dashboard"},
-    {id:"materias",icon:"📚",label:"Materias"},
-    {id:"calificaciones",icon:"📊",label:"Calificaciones"},
-    {id:"agenda",icon:"🗓",label:"Agenda"},
-    {id:"asistencia",icon:"🏫",label:"Asistencia"},
-    {id:"profesores",icon:"👨‍🏫",label:"Profesores"},
-    {id:"horario",icon:"📅",label:"Horario"},
-    {id:"estadisticas",icon:"📈",label:"Estadísticas"},
-    {id:"informes",icon:"🧾",label:"Informes"},
-    {id:"configuracion",icon:"⚙️",label:"Config."},
+    {id:"dashboard",icon:"dashboard",label:"Dashboard"},
+    {id:"materias",icon:"book",label:"Materias"},
+    {id:"calificaciones",icon:"chart",label:"Calificaciones"},
+    {id:"agenda",icon:"calendar",label:"Agenda"},
+    {id:"asistencia",icon:"userCheck",label:"Asistencia"},
+    {id:"profesores",icon:"users",label:"Profesores"},
+    {id:"horario",icon:"clock",label:"Horario"},
+    {id:"estadisticas",icon:"trending",label:"Estadísticas"},
+    {id:"informes",icon:"file",label:"Informes"},
+    {id:"configuracion",icon:"sliders",label:"Configuración"},
   ];
   const BOT = [
-    {id:"dashboard",icon:"⊞",label:"Inicio"},
-    {id:"calificaciones",icon:"📊",label:"Notas"},
-    {id:"agenda",icon:"🗓",label:"Agenda"},
-    {id:"informes",icon:"🧾",label:"Informes"},
-    {id:"estadisticas",icon:"📈",label:"Stats"},
+    {id:"dashboard",icon:"dashboard",label:"Inicio"},
+    {id:"calificaciones",icon:"chart",label:"Notas"},
+    {id:"agenda",icon:"calendar",label:"Agenda"},
+    {id:"informes",icon:"file",label:"Informes"},
+    {id:"estadisticas",icon:"trending",label:"Stats"},
   ];
   const go = id => { setTab(id); setSideOpen(false); };
   const curPage = PAGES.find(p=>p.id===tab);
   const sp = {materias,calificaciones,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,upd,promedioMat,colMat,nomMat,tema};
 
+  const hoyAnio      = Number(anioActual());
+  const cicloVigente = ciclos.includes(anioActual()) ? anioActual() : ciclos[ciclos.length - 1];
+  const viendoViejo  = Number(cicloActivo) < hoyAnio && cicloVigente !== cicloActivo;
+
   return (
-    <div style={{fontFamily:"'DM Sans','Segoe UI',sans-serif",background:tema.bg,minHeight:"100vh"}}>
-      <style>{makeCSS(tema)}</style>
+    <div style={{fontFamily:"'DM Sans','Segoe UI',sans-serif",background:tema.bg,minHeight:"100vh",color:tema.text}}>
+      <style>{makeCSS(tema, darkMode)}</style>
       <div className={`overlay${sideOpen?" open":""}`} onClick={()=>setSideOpen(false)}/>
 
       {/* Sidebar */}
       <nav className={`sidebar${sideOpen?" open":""}`}>
-        <div style={{padding:"0 6px 14px",borderBottom:`1.5px solid ${tema.border}`,marginBottom:6}}>
-          <div style={{fontSize:16,fontWeight:800,color:tema.text,letterSpacing:"-.02em"}}>🎓 EduTrack</div>
-          <div style={{fontSize:11,color:tema.text4,marginTop:1}}>{config?.alumno} · {config?.anio}</div>
+        <div className="brand">
+          <div className="brand-logo"><Icon name="cap" size={20}/></div>
+          <div style={{minWidth:0}}>
+            <div className="brand-name">EduTrack</div>
+            <div className="brand-sub">{config?.alumno}</div>
+          </div>
         </div>
+
+        <div className="ciclo-box">
+          <label className="lbl" htmlFor="sel-ciclo" style={{display:"flex",alignItems:"center",gap:6}}>
+            <Icon name="folder" size={12}/> Ciclo lectivo
+          </label>
+          <select id="sel-ciclo" className="inp" style={{fontWeight:700}} value={cicloActivo} onChange={e=>cambiarCiclo(e.target.value)}>
+            {ciclos.map(c=><option key={c} value={c}>{c}{Number(c)<hoyAnio?" (anterior)":""}</option>)}
+          </select>
+        </div>
+
         {PAGES.map(p=>(
           <button key={p.id} className={`nav-item${tab===p.id?" active":""}`} onClick={()=>go(p.id)}>
-            <span style={{fontSize:15}}>{p.icon}</span>{p.label}
+            <Icon name={p.icon} size={18}/>{p.label}
           </button>
         ))}
-        <div style={{marginTop:"auto",paddingTop:14,borderTop:`1.5px solid ${tema.border}`}}>
-          {saving&&<div style={{display:"flex",alignItems:"center",gap:6,fontSize:11,color:"#10B981",padding:"0 6px",marginBottom:8}}><span className="saving-dot"/>Guardando...</div>}
-          {/* Dark mode toggle */}
-          <button className="btn btn-ghost" style={{width:"100%",fontSize:12,padding:"6px 10px",marginBottom:8,display:"flex",alignItems:"center",gap:8,justifyContent:"center"}} onClick={toggleDark}>
-            {darkMode ? "☀️ Modo claro" : "🌙 Modo oscuro"}
-          </button>
-          <div style={{display:"flex",alignItems:"center",gap:8,padding:"0 6px",marginBottom:10}}>
-            <img src={user.photoURL} alt="" style={{width:26,height:26,borderRadius:"50%"}}/>
+
+        <div className="side-foot">
+          {saving&&<div className="saving-row"><span className="saving-dot"/>Guardando…</div>}
+          <div className="user-card">
+            <Avatar user={user} size={32}/>
             <div style={{flex:1,minWidth:0}}>
-              <div style={{fontSize:11,fontWeight:600,color:tema.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{user.displayName?.split(" ")[0]}</div>
-              <div style={{fontSize:10,color:tema.text4}}>☁️ Sincronizado</div>
+              <div className="user-name">{user.displayName?.split(" ")[0] || "Usuario"}</div>
+              <div className="user-sub"><Icon name="cloud" size={11}/> Sincronizado</div>
             </div>
+            <button className="icon-btn" title={darkMode?"Modo claro":"Modo oscuro"} aria-label="Cambiar tema" onClick={toggleDark}><Icon name={darkMode?"sun":"moon"} size={16}/></button>
+            <button className="icon-btn" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={logout}><Icon name="logout" size={16}/></button>
           </div>
-          <button className="btn btn-ghost" style={{width:"100%",fontSize:11,padding:"5px 8px"}} onClick={logout}>Cerrar sesión</button>
         </div>
       </nav>
 
       {/* Topbar mobile */}
       <header className="topbar">
-        <button className="btn btn-ghost" style={{padding:"5px 9px",fontSize:17}} onClick={()=>setSideOpen(s=>!s)}>☰</button>
-        <span style={{fontWeight:700,fontSize:14,color:tema.text,flex:1}}>{curPage?.icon} {curPage?.label}</span>
+        <button className="icon-btn" aria-label="Menú" onClick={()=>setSideOpen(s=>!s)}><Icon name="menu" size={20}/></button>
+        <span className="topbar-title"><Icon name={curPage?.icon} size={17}/> {curPage?.label}</span>
+        <span className="topbar-ciclo">{cicloActivo}</span>
         {saving&&<span className="saving-dot"/>}
-        <button className="btn btn-ghost" style={{padding:"5px 8px",fontSize:15}} onClick={toggleDark}>{darkMode?"☀️":"🌙"}</button>
-        <img src={user.photoURL} alt="" style={{width:28,height:28,borderRadius:"50%",cursor:"pointer"}} onClick={logout}/>
+        <button className="icon-btn" aria-label="Cambiar tema" onClick={toggleDark}><Icon name={darkMode?"sun":"moon"} size={18}/></button>
+        <Avatar user={user} size={30} onClick={()=>setSideOpen(true)}/>
       </header>
 
       {/* Main */}
       <main className="main-wrap">
-        <div className="page-body">
-          {tab==="dashboard"      && <Dashboard      {...sp} promedioGeneral={promedioGeneral}/>}
-          {tab==="materias"       && <Materias        materias={materias} calificaciones={calificaciones} agenda={agenda} trimestres={trimestres} upd={v=>upd("materias",v)} promedioMat={promedioMat} colMat={colMat} nomMat={nomMat} tema={tema}/>}
-          {tab==="calificaciones" && <Calificaciones  {...sp}/>}
-          {tab==="agenda"         && <Agenda          {...sp}/>}
-          {tab==="asistencia"     && <Asistencia      materias={materias} asistencia={asistencia} asistenciaMateria={asistenciaMateria} upd={upd} tema={tema}/>}
-          {tab==="profesores"     && <Profesores      {...sp}/>}
-          {tab==="horario"        && <Horario         {...sp}/>}
-          {tab==="estadisticas"   && <Estadisticas    {...sp} promedioGeneral={promedioGeneral} calificaciones={calificaciones} config={config}/>}
-          {tab==="informes"       && <Informes        {...sp} promedioGeneral={promedioGeneral} />}
-          {tab==="configuracion"  && <Configuracion   {...sp} setData={setData} save={save} user={user} conectarCalendar={conectarCalendar}/>}
+        <div className="page-body" key={cicloActivo}>
+          {viendoViejo&&(
+            <div className="banner-ciclo">
+              <Icon name="folder" size={16}/> Estás viendo el ciclo {cicloActivo} (anterior).
+              <button className="btn btn-ghost" onClick={()=>cambiarCiclo(cicloVigente)}>Ir al ciclo {cicloVigente}</button>
+            </div>
+          )}
+          {!cycleReady ? (
+            <div className="load-box"><span className="spinner"/>Cargando ciclo {cicloActivo}…</div>
+          ) : (<>
+            {tab==="dashboard"      && <Dashboard      {...sp} promedioGeneral={promedioGeneral}/>}
+            {tab==="materias"       && <Materias        materias={materias} calificaciones={calificaciones} agenda={agenda} trimestres={trimestres} upd={v=>upd("materias",v)} promedioMat={promedioMat} colMat={colMat} nomMat={nomMat} tema={tema}/>}
+            {tab==="calificaciones" && <Calificaciones  {...sp}/>}
+            {tab==="agenda"         && <Agenda          {...sp}/>}
+            {tab==="asistencia"     && <Asistencia      materias={materias} asistencia={asistencia} asistenciaMateria={asistenciaMateria} upd={upd} tema={tema}/>}
+            {tab==="profesores"     && <Profesores      {...sp}/>}
+            {tab==="horario"        && <Horario         {...sp}/>}
+            {tab==="estadisticas"   && <Estadisticas    {...sp} promedioGeneral={promedioGeneral} calificaciones={calificaciones} config={config}/>}
+            {tab==="informes"       && <Informes        {...sp} promedioGeneral={promedioGeneral} />}
+            {tab==="configuracion"  && <Configuracion   {...sp} user={user} conectarCalendar={conectarCalendar}
+                                          ciclos={ciclos} cicloActivo={cicloActivo}
+                                          onCambiar={cambiarCiclo} onCrear={crearCiclo} onEliminar={eliminarCiclo} onReset={resetCiclo}/>}
+          </>)}
         </div>
       </main>
 
@@ -520,7 +884,7 @@ export default function App() {
         <div className="bn-inner">
           {BOT.map(p=>(
             <button key={p.id} className={`bn-item${tab===p.id?" active":""}`} onClick={()=>go(p.id)}>
-              <span className="bn-icon">{p.icon}</span>{p.label}
+              <span className="bn-ic"><Icon name={p.icon} size={20}/></span>{p.label}
             </button>
           ))}
         </div>
@@ -568,28 +932,32 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
 
   return (
     <div>
-      {/* Saludo */}
-      <div style={{marginBottom:16}}>
-        <div style={{fontSize:22,fontWeight:800,color:t.text,letterSpacing:"-.02em"}}>
-          {saludo}, {nombre} {emojiH}
+      {/* Encabezado */}
+      <div className="hero">
+        <div style={{position:"relative",zIndex:1}}>
+          <div className="hero-hello">{saludo}, {nombre} {emojiH}</div>
+          <div className="hero-date">{fechaHoy} · Ciclo {config?.anio}</div>
+          {config?.motivacion&&<div className="hero-quote"><Icon name="sparkles" size={15}/><span>{mot}</span></div>}
         </div>
-        <div style={{fontSize:13,color:t.text3,marginTop:2,textTransform:"capitalize"}}>{fechaHoy}</div>
+      </div>
+
+      {/* KPIs */}
+      <div className="gkpi" style={{marginBottom:16}}>
+        <KPI label="Promedio" value={promedioGeneral} color={rendC} sub="general anual" big icon="award" tema={t}/>
+        <KPI label="Asistencia" value={`${pct}%`} color="var(--accent)" sub={`${inasT} inasist.`} icon="userCheck" tema={t}/>
+        <KPI label="Tardanzas" value={tard} color="#F59E0B" sub="registradas" icon="clock" tema={t}/>
+        <KPI label="Materias" value={(materias||[]).length} color="#8B5CF6" sub="activas" icon="book" tema={t}/>
+        <KPI label="Pendientes" value={(agenda||[]).filter(a=>a.estado==="Pendiente").length} color="#EF4444" sub="sin entregar" icon="list" tema={t}/>
       </div>
 
       {/* Versículo */}
-      <div style={{background:"linear-gradient(135deg,#F5F3FF,#EFF6FF)",border:"1.5px solid #DDD6FE",borderRadius:12,padding:"12px 16px",marginBottom:16}}>
-        <div style={{fontSize:12,color:"#6D28D9",fontWeight:700,marginBottom:4,letterSpacing:".03em"}}>✝️ 1 Timoteo 4:12</div>
-        <div style={{fontSize:13,color:"#4C1D95",fontStyle:"italic",lineHeight:1.6}}>
+      <div style={{background:"linear-gradient(135deg,var(--violet-bg),var(--info-bg))",border:"1.5px solid var(--violet-bd)",borderRadius:12,padding:"12px 16px",marginBottom:16}}>
+        <div style={{fontSize:12,color:"var(--violet-fg)",fontWeight:700,marginBottom:4,letterSpacing:".03em"}}>✝️ 1 Timoteo 4:12</div>
+        <div style={{fontSize:13,color:"var(--violet-fg)",fontStyle:"italic",lineHeight:1.6}}>
           "Y no dejes que nadie te menosprecie por ser joven. Enseña a los creyentes con tu vida: con tu palabra, con tu conducta, con amor, con fe y con integridad."
         </div>
       </div>
 
-      {config?.motivacion&&(
-        <div style={{background:t.activeNav,border:`1.5px solid ${t.border2}`,borderRadius:12,padding:"11px 14px",marginBottom:16,display:"flex",alignItems:"center",gap:10}}>
-          <span style={{fontSize:18}}>✨</span>
-          <span style={{fontSize:13,color:t.activeNavText,fontWeight:500,fontStyle:"italic"}}>{mot}</span>
-        </div>
-      )}
       {/* Tabla de fechas de trimestres */}
       {(trimestres||[]).some(tr=>tr.inicio||tr.fin)&&(
         <div className="card" style={{marginBottom:14}}>
@@ -601,7 +969,7 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
                 {tr.inicio&&<div style={{fontSize:10,color:t.text2,fontFamily:"'DM Mono',monospace"}}>{fmtFull(tr.inicio)}</div>}
                 {tr.inicio&&tr.fin&&<div style={{fontSize:9,color:t.text4,margin:"2px 0"}}>→</div>}
                 {tr.fin&&<div style={{fontSize:10,color:t.text2,fontFamily:"'DM Mono',monospace"}}>{fmtFull(tr.fin)}</div>}
-                {tr.cerrado&&<div style={{fontSize:9,color:"#059669",fontWeight:700,marginTop:3}}>✓ Cerrado</div>}
+                {tr.cerrado&&<div style={{fontSize:9,color:"var(--ok-fg)",fontWeight:700,marginTop:3}}>✓ Cerrado</div>}
               </div>
             ))}
           </div>
@@ -619,18 +987,18 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
         const emoji = proximo.tipo==="vacaciones"?"🏖️":proximo.tipo==="festivo"?"🎉":"📆";
         const label = proximo.tipo==="vacaciones"?"Vacaciones":proximo.tipo==="festivo"?"Día festivo":"Feriado";
         return (
-          <div style={{background:"linear-gradient(135deg,#F0FDF4,#ECFDF5)",border:"1.5px solid #BBF7D0",borderRadius:12,padding:"10px 16px",marginBottom:14,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}>
+          <div style={{background:"linear-gradient(135deg,var(--ok-bg),var(--ok-bg))",border:"1.5px solid var(--ok-bd)",borderRadius:12,padding:"10px 16px",marginBottom:14,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}>
             <div>
-              <div style={{fontSize:11,fontWeight:700,color:"#065F46",textTransform:"uppercase",letterSpacing:".04em"}}>
+              <div style={{fontSize:11,fontWeight:700,color:"var(--ok-fg)",textTransform:"uppercase",letterSpacing:".04em"}}>
                 {emoji} Próximo {label}
               </div>
-              <div style={{fontSize:13,fontWeight:600,color:"#0F172A",marginTop:2}}>
+              <div style={{fontSize:13,fontWeight:600,color:"var(--text)",marginTop:2}}>
                 {proximo.desc||label} — {fmtFull(proximo.fecha)}
               </div>
             </div>
             <div style={{textAlign:"center",flexShrink:0}}>
-              <div style={{fontSize:28,fontWeight:800,fontFamily:"'DM Mono',monospace",color:"#059669",lineHeight:1}}>{diff}</div>
-              <div style={{fontSize:10,color:"#059669",fontWeight:600}}>días</div>
+              <div style={{fontSize:28,fontWeight:800,fontFamily:"'DM Mono',monospace",color:"var(--ok-fg)",lineHeight:1}}>{diff}</div>
+              <div style={{fontSize:10,color:"var(--ok-fg)",fontWeight:600}}>días</div>
             </div>
           </div>
         );
@@ -638,11 +1006,11 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
       {diasParaFin !== null && (
         <div style={{
           background: diasParaFin<=7
-            ? "linear-gradient(135deg,#FEF2F2,#FFF7ED)"
+            ? "linear-gradient(135deg,var(--danger-bg),var(--warn-bg))"
             : diasParaFin<=20
-            ? "linear-gradient(135deg,#FFFBEB,#FEF3C7)"
-            : "linear-gradient(135deg,#F0FDF4,#EFF6FF)",
-          border: `1.5px solid ${diasParaFin<=7?"#FECACA":diasParaFin<=20?"#FDE68A":"#BBF7D0"}`,
+            ? "linear-gradient(135deg,var(--warn-bg),var(--warn-bg))"
+            : "linear-gradient(135deg,var(--ok-bg),var(--info-bg))",
+          border: `1.5px solid ${diasParaFin<=7?"var(--danger-bd)":diasParaFin<=20?"var(--warn-bd)":"var(--ok-bd)"}`,
           borderRadius:14, padding:"14px 18px", marginBottom:16,
           display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:10,
         }}>
@@ -660,7 +1028,7 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
           <div style={{textAlign:"center"}}>
             <div style={{
               fontSize:36, fontWeight:800, fontFamily:"'DM Mono',monospace",
-              color: diasParaFin<=7?"#DC2626":diasParaFin<=20?"#D97706":"#059669",
+              color: diasParaFin<=7?"var(--danger-fg)":diasParaFin<=20?"var(--warn-fg)":"var(--ok-fg)",
               lineHeight:1,
             }}>{diasParaFin}</div>
             <div style={{fontSize:11,color:t.text3,fontWeight:600}}>días</div>
@@ -689,23 +1057,23 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
 
         // Si es feriado, mostrar card especial
         if (esFeriado) return (
-          <div className="card" style={{marginBottom:14,background:"linear-gradient(135deg,#FEF3C7,#FFF7ED)",border:"1.5px solid #FDE68A"}}>
+          <div className="card" style={{marginBottom:14,background:"linear-gradient(135deg,var(--warn-bg),var(--warn-bg))",border:"1.5px solid var(--warn-bd)"}}>
             <div style={{display:"flex",alignItems:"center",gap:10}}>
               <span style={{fontSize:24}}>
                 {diaEsp.tipo==="vacaciones"?"🏖️":diaEsp.tipo==="festivo"?"🎉":"🗓️"}
               </span>
               <div>
-                <div style={{fontWeight:700,fontSize:14,color:"#92400E"}}>
+                <div style={{fontWeight:700,fontSize:14,color:"var(--warn-fg)"}}>
                   {diaEsp.tipo==="vacaciones"?"Vacaciones":diaEsp.tipo==="festivo"?"Día Festivo":"Feriado"}{diaEsp.desc?` — ${diaEsp.desc}`:""}
                 </div>
-                <div style={{fontSize:12,color:"#B45309"}}>No hay clases hoy</div>
+                <div style={{fontSize:12,color:"var(--warn-fg)"}}>No hay clases hoy</div>
               </div>
             </div>
             {evHoy.length>0&&(
-              <div style={{marginTop:10,paddingTop:10,borderTop:"1.5px solid #FDE68A"}}>
-                <div style={{fontSize:11,color:"#92400E",fontWeight:600,marginBottom:6}}>Igual hay entregas programadas:</div>
+              <div style={{marginTop:10,paddingTop:10,borderTop:"1.5px solid var(--warn-bd)"}}>
+                <div style={{fontSize:11,color:"var(--warn-fg)",fontWeight:600,marginBottom:6}}>Igual hay entregas programadas:</div>
                 {evHoy.map(ev=>(
-                  <div key={ev.id} style={{fontSize:12,color:"#B45309",display:"flex",alignItems:"center",gap:6,marginBottom:3}}>
+                  <div key={ev.id} style={{fontSize:12,color:"var(--warn-fg)",display:"flex",alignItems:"center",gap:6,marginBottom:3}}>
                     <span>{ev.tipo==="Evaluación"?"📝":"📋"}</span>
                     <span>{ev.titulo} — {nomMat(ev.materiaId)}</span>
                   </div>
@@ -742,7 +1110,7 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
                     </div>
                     {enCurso&&<span style={{fontSize:10,fontWeight:700,color:colMat(b.materiaId),background:colMat(b.materiaId)+"22",padding:"2px 8px",borderRadius:99,whiteSpace:"nowrap"}}>EN CURSO</span>}
                     {evMat.map(ev=>(
-                      <span key={ev.id} style={{fontSize:10,fontWeight:700,color:"#DC2626",background:"#FEE2E2",padding:"2px 8px",borderRadius:99,whiteSpace:"nowrap"}}>
+                      <span key={ev.id} style={{fontSize:10,fontWeight:700,color:"var(--danger-fg)",background:"var(--danger-bg)",padding:"2px 8px",borderRadius:99,whiteSpace:"nowrap"}}>
                         {ev.tipo==="Evaluación"?"📝":"📋"} {ev.tipo}
                       </span>
                     ))}
@@ -750,10 +1118,10 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
                 );
               })}
               {evHoy.filter(ev=>!bloquesHoy.some(b=>b.materiaId===ev.materiaId)).map(ev=>(
-                <div key={ev.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 12px",borderRadius:10,background:"#FEF2F2",border:"1.5px solid #FECACA"}}>
+                <div key={ev.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 12px",borderRadius:10,background:"var(--danger-bg)",border:"1.5px solid var(--danger-bd)"}}>
                   <span style={{fontSize:16}}>{ev.tipo==="Evaluación"?"📝":"📋"}</span>
                   <div>
-                    <div style={{fontSize:12,fontWeight:700,color:"#DC2626"}}>{ev.titulo}</div>
+                    <div style={{fontSize:12,fontWeight:700,color:"var(--danger-fg)"}}>{ev.titulo}</div>
                     <div style={{fontSize:10,color:"#EF4444"}}>{nomMat(ev.materiaId)} · {ev.tipo}</div>
                   </div>
                 </div>
@@ -763,13 +1131,6 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
         );
       })()}
 
-      <div className="gkpi" style={{marginBottom:16}}>
-        <KPI label="Promedio General" value={promedioGeneral} color={rendC} sub="anual" big tema={t}/>
-        <KPI label="Asistencia" value={`${pct}%`} color="#3B82F6" sub={`${inasT} inasist.`} tema={t}/>
-        <KPI label="Tardanzas" value={tard} color="#F59E0B" sub="registradas" tema={t}/>
-        <KPI label="Materias" value={(materias||[]).length} color="#8B5CF6" sub="activas" tema={t}/>
-        <KPI label="Pendientes" value={(agenda||[]).filter(a=>a.estado==="Pendiente").length} color="#EF4444" sub="sin entregar" tema={t}/>
-      </div>
       <div className="g2" style={{marginBottom:14}}>
         <div className="card">
           <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}>📊 Promedios por Materia</div>
@@ -806,7 +1167,7 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
                   <div style={{fontSize:12,fontWeight:600,color:t.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ev.titulo||ev.tipo}</div>
                   <div style={{fontSize:11,color:t.text3}}>{nomMat(ev.materiaId)} · {fmtFull(ev.fecha)}</div>
                 </div>
-                <span style={{fontSize:11,fontWeight:700,color:urg?"#DC2626":t.text3,background:urg?"#FEE2E2":t.hover,padding:"3px 8px",borderRadius:99,whiteSpace:"nowrap"}}>
+                <span style={{fontSize:11,fontWeight:700,color:urg?"var(--danger-fg)":t.text3,background:urg?"var(--danger-bg)":t.hover,padding:"3px 8px",borderRadius:99,whiteSpace:"nowrap"}}>
                   {diff===0?"Hoy":diff===1?"Mañana":`${diff}d`}
                 </span>
               </div>
@@ -840,12 +1201,15 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
   );
 }
 
-function KPI({label,value,color,sub,big,tema:t}) {
+function KPI({label,value,color,sub,big,icon,tema:t}) {
   return (
-    <div className="card" style={{textAlign:"center",padding:"13px 8px"}}>
-      <div style={{fontSize:10,color:t.text4,fontWeight:600,textTransform:"uppercase",letterSpacing:".05em",marginBottom:4}}>{label}</div>
-      <div style={{fontSize:big?30:22,fontWeight:800,color,lineHeight:1,fontFamily:"'DM Mono',monospace"}}>{value}</div>
-      {sub&&<div style={{fontSize:10,color:t.text4,marginTop:3}}>{sub}</div>}
+    <div className="card kpi">
+      <div className="kpi-top">
+        <span className="kpi-label">{label}</span>
+        {icon&&<span className="kpi-ic" style={{color,background:`color-mix(in srgb, ${color} 14%, transparent)`}}><Icon name={icon} size={15}/></span>}
+      </div>
+      <div className="kpi-val" style={{color,fontSize:big?32:26}}>{value}</div>
+      <div className="kpi-sub">{sub||""}</div>
     </div>
   );
 }
@@ -901,11 +1265,11 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
     const ultimas = [...cals].sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||"")).slice(0,5);
     const esNum = v => v!=="PENDIENTE"&&!isNaN(Number(v))&&v?.trim()!=="";
     const notaStyle = (valor) => {
-      if (valor==="PENDIENTE") return {display:"inline-block",padding:"2px 8px",borderRadius:99,fontWeight:700,fontSize:12,background:"#FFF7ED",color:"#C2410C"};
+      if (valor==="PENDIENTE") return {display:"inline-block",padding:"2px 8px",borderRadius:99,fontWeight:700,fontSize:12,background:"var(--warn-bg)",color:"var(--warn-fg)"};
       const n=Number(valor);
       return {display:"inline-block",padding:"2px 8px",borderRadius:99,fontWeight:700,fontSize:12,
-        background:n>=7?"#ECFDF5":n>=6?"#FFFBEB":"#FEF2F2",
-        color:n>=7?"#065F46":n>=6?"#92400E":"#991B1B"};
+        background:n>=7?"var(--ok-bg)":n>=6?"var(--warn-bg)":"var(--danger-bg)",
+        color:n>=7?"var(--ok-fg)":n>=6?"var(--warn-fg)":"var(--danger-fg)"};
     };
     const agEvals = (agenda||[]).filter(a=>a.materiaId===m.id&&(a.tipo==="Evaluación"||a.tipo==="TP")).sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||"")).slice(0,5);
     return (
@@ -929,7 +1293,7 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
                 return (
                   <div key={tri} style={{background:t.hover,borderRadius:10,padding:"10px 12px",textAlign:"center"}}>
                     <div style={{fontSize:10,color:t.text4,fontWeight:600,textTransform:"uppercase",letterSpacing:".04em",marginBottom:4}}>{TRI_LBL[tri-1]}</div>
-                    <div style={{fontSize:22,fontWeight:800,fontFamily:"'DM Mono',monospace",color:v?v>=7?"#059669":v>=6?"#D97706":"#DC2626":t.text4}}>
+                    <div style={{fontSize:22,fontWeight:800,fontFamily:"'DM Mono',monospace",color:v?v>=7?"var(--ok-fg)":v>=6?"var(--warn-fg)":"var(--danger-fg)":t.text4}}>
                       {v?v.toFixed(1):"—"}
                     </div>
                   </div>
@@ -976,7 +1340,7 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
             ? <div style={{color:t.text4,fontSize:12,textAlign:"center",padding:"12px 0"}}>Sin evaluaciones en agenda.</div>
             : <div style={{display:"flex",flexDirection:"column",gap:8}}>
                 {agEvals.map(a=>{
-                  const tc=a.tipo==="Evaluación"?{bg:"#FEF2F2",c:"#DC2626"}:{bg:"#FFF7ED",c:"#C2410C"};
+                  const tc=a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:{bg:"var(--warn-bg)",c:"var(--warn-fg)"};
                   return (
                     <div key={a.id} style={{padding:"8px 10px",background:t.hover,borderRadius:9}}>
                       <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:a.detalle?4:0}}>
@@ -998,7 +1362,7 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
   // ── Vista lista de materias ───────────────────────────────────────────────
   return (
     <div>
-      <div className="sec-title">📚 Materias</div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="book" size={19}/></span>Materias</div>
       <div className="sec-sub">Administrá tus materias, colores y tipo de calificación.</div>
       <div className="card" style={{marginBottom:14}}>
         <div style={{fontWeight:600,fontSize:13,marginBottom:10,color:t.text}}>{edit?"Editar":"Nueva"} materia</div>
@@ -1024,7 +1388,7 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
             <div style={{display:"flex",gap:5,flexWrap:"wrap",maxWidth:240}}>
               {COLORES.map(c=>(
                 <div key={c} onClick={()=>setForm(f=>({...f,color:c}))}
-                  style={{width:20,height:20,borderRadius:5,background:c,cursor:"pointer",border:form.color===c?"3px solid #3B82F6":"3px solid transparent",transition:"border .1s"}}/>
+                  style={{width:20,height:20,borderRadius:5,background:c,cursor:"pointer",border:form.color===c?"3px solid var(--accent)":"3px solid transparent",transition:"border .1s"}}/>
               ))}
             </div>
           </div>
@@ -1190,26 +1554,26 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
   const notaStyle = (valor) => {
     if (valor === "PENDIENTE") return {
       display:"inline-block",padding:"2px 9px",borderRadius:99,fontWeight:700,fontSize:12,
-      fontFamily:"'DM Mono',monospace",background:"#FFF7ED",color:"#C2410C",
+      fontFamily:"'DM Mono',monospace",background:"var(--warn-bg)",color:"var(--warn-fg)",
     };
     if (!esNumero(valor)) return {
       // Nota en letra (S, MB, B, R, I, etc.)
       display:"inline-block",padding:"2px 9px",borderRadius:99,fontWeight:700,fontSize:12,
-      fontFamily:"'DM Mono',monospace",background:"#F5F3FF",color:"#6D28D9",
+      fontFamily:"'DM Mono',monospace",background:"var(--violet-bg)",color:"var(--violet-fg)",
     };
     const n = Number(valor);
     return {
       display:"inline-block",padding:"2px 9px",borderRadius:99,fontWeight:700,fontSize:12,
       fontFamily:"'DM Mono',monospace",
-      background:n>=7?"#ECFDF5":n>=6?"#FFFBEB":"#FEF2F2",
-      color:n>=7?"#065F46":n>=6?"#92400E":"#991B1B",
+      background:n>=7?"var(--ok-bg)":n>=6?"var(--warn-bg)":"var(--danger-bg)",
+      color:n>=7?"var(--ok-fg)":n>=6?"var(--warn-fg)":"var(--danger-fg)",
     };
   };
 
 
   return (
     <div>
-      <div className="sec-title">📊 Calificaciones</div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="chart" size={19}/></span>Calificaciones</div>
       <div className="sec-sub">Notas por trimestre · editables · con fecha y objetivos.</div>
 
       {/* Modal Calculadora */}
@@ -1223,9 +1587,9 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
           : null;
         const notaNecNum = Number(notaNecesaria);
         return (
-          <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
+          <div className="modal-bg"
             onClick={()=>setShowCalc(false)}>
-            <div style={{background:t.card,borderRadius:16,padding:20,maxWidth:400,width:"100%",maxHeight:"90vh",overflowY:"auto"}}
+            <div className="modal" style={{maxWidth:400}}
               onClick={e=>e.stopPropagation()}>
               <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
                 <div style={{fontWeight:700,fontSize:15,color:t.text}}>🧮 Calculadora de promedio</div>
@@ -1248,13 +1612,13 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                 onClick={()=>setNotasCalc([...notasCalc,""])}>+ Agregar nota</button>
 
               {promActual&&(
-                <div style={{background:Number(promActual)>=6?"#ECFDF5":"#FEF2F2",
-                  border:`1.5px solid ${Number(promActual)>=6?"#BBF7D0":"#FECACA"}`,
+                <div style={{background:Number(promActual)>=6?"var(--ok-bg)":"var(--danger-bg)",
+                  border:`1.5px solid ${Number(promActual)>=6?"var(--ok-bd)":"var(--danger-bd)"}`,
                   borderRadius:12,padding:"12px 16px",marginBottom:14,
                   display:"flex",alignItems:"center",justifyContent:"space-between"}}>
                   <div style={{fontSize:13,color:t.text2,fontWeight:600}}>Promedio actual</div>
                   <div style={{fontSize:28,fontWeight:800,fontFamily:"'DM Mono',monospace",
-                    color:Number(promActual)>=7?"#059669":Number(promActual)>=6?"#D97706":"#DC2626"}}>
+                    color:Number(promActual)>=7?"var(--ok-fg)":Number(promActual)>=6?"var(--warn-fg)":"var(--danger-fg)"}}>
                     {promActual}
                   </div>
                 </div>
@@ -1271,22 +1635,22 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                   </div>
                 </div>
                 {notaNecesaria&&(
-                  <div style={{background:notaNecNum>10||notaNecNum<1?"#FEF2F2":notaNecNum<=6?"#FFFBEB":"#ECFDF5",
-                    border:`1.5px solid ${notaNecNum>10||notaNecNum<1?"#FECACA":notaNecNum<=6?"#FDE68A":"#BBF7D0"}`,
+                  <div style={{background:notaNecNum>10||notaNecNum<1?"var(--danger-bg)":notaNecNum<=6?"var(--warn-bg)":"var(--ok-bg)",
+                    border:`1.5px solid ${notaNecNum>10||notaNecNum<1?"var(--danger-bd)":notaNecNum<=6?"var(--warn-bd)":"var(--ok-bd)"}`,
                     borderRadius:12,padding:"12px 16px",textAlign:"center"}}>
                     {notaNecNum>10?(
-                      <div style={{color:"#DC2626",fontWeight:600,fontSize:13}}>
+                      <div style={{color:"var(--danger-fg)",fontWeight:600,fontSize:13}}>
                         ⚠️ No es posible llegar a {metaCalc} con {cant} evaluación/es restante/s.
                       </div>
                     ):notaNecNum<1?(
-                      <div style={{color:"#059669",fontWeight:600,fontSize:13}}>
+                      <div style={{color:"var(--ok-fg)",fontWeight:600,fontSize:13}}>
                         ✅ ¡Ya superaste el promedio de {metaCalc}! Aunque saques 1 en las restantes.
                       </div>
                     ):(
                       <>
                         <div style={{fontSize:11,color:t.text3,marginBottom:4}}>Necesitás sacar en promedio</div>
                         <div style={{fontSize:32,fontWeight:800,fontFamily:"'DM Mono',monospace",
-                          color:notaNecNum>=7?"#059669":notaNecNum>=6?"#D97706":"#DC2626"}}>
+                          color:notaNecNum>=7?"var(--ok-fg)":notaNecNum>=6?"var(--warn-fg)":"var(--danger-fg)"}}>
                           {notaNecesaria}
                         </div>
                         <div style={{fontSize:11,color:t.text4,marginTop:2}}>
@@ -1309,9 +1673,9 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
         const ultimas = [...calificaciones].filter(c=>c.materiaId===matDetalle)
           .sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||"")).slice(0,5);
         return (
-          <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
+          <div className="modal-bg"
             onClick={()=>setMatDetalle(null)}>
-            <div style={{background:t.card,borderRadius:16,padding:20,maxWidth:400,width:"100%",maxHeight:"80vh",overflowY:"auto"}}
+            <div className="modal" style={{maxWidth:400}}
               onClick={e=>e.stopPropagation()}>
               <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:16}}>
                 <div style={{width:12,height:40,borderRadius:6,background:m.color}}/>
@@ -1369,8 +1733,8 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
       </div>
 
       {cerrado&&tri>0&&(
-        <div style={{background:"#FEF3C7",border:"1.5px solid #FDE68A",borderRadius:12,padding:"10px 14px",marginBottom:12,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
-          <div style={{fontSize:12,fontWeight:700,color:"#92400E"}}>
+        <div style={{background:"var(--warn-bg)",border:"1.5px solid var(--warn-bd)",borderRadius:12,padding:"10px 14px",marginBottom:12,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+          <div style={{fontSize:12,fontWeight:700,color:"var(--warn-fg)"}}>
             🔒 TRIMESTRE CERRADO — PROMEDIO FINAL:&nbsp;
             {(materias||[]).map(m=>trI.promedios?.[m.id]&&<span key={m.id} style={{marginRight:8}}>{m.nombre.substring(0,7)}: <strong>{trI.promedios[m.id]}</strong></span>)}
           </div>
@@ -1393,8 +1757,8 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
               <option value="nota_asc">⬇️ Menor nota</option>
             </select>
             {!cerrado&&tri>0&&<button className="btn btn-primary" onClick={openAdd}>+ Nota</button>}
-            {tri>0&&<button className="btn" style={{background:"#F5F3FF",color:"#6D28D9",border:"1.5px solid #DDD6FE"}} onClick={abrirObjetivos}>🎯 Objetivos</button>}
-            {!cerrado&&tri>0&&<button className="btn" style={{background:"#F0FDF4",color:"#166534",border:"1.5px solid #BBF7D0"}} onClick={cerrar}>🔒 Cerrar</button>}
+            {tri>0&&<button className="btn" style={{background:"var(--violet-bg)",color:"var(--violet-fg)",border:"1.5px solid var(--violet-bd)"}} onClick={abrirObjetivos}>🎯 Objetivos</button>}
+            {!cerrado&&tri>0&&<button className="btn" style={{background:"var(--ok-bg)",color:"var(--ok-fg)",border:"1.5px solid var(--ok-bd)"}} onClick={cerrar}>🔒 Cerrar</button>}
             <button className="btn btn-ghost" onClick={()=>setShowCalc(true)}>🧮 Calculadora</button>
             <button className="btn btn-ghost" onClick={()=>{
               const prom = (materias||[]).map(m=>({m,v:promedioMat(m.id,tri)}));
@@ -1420,9 +1784,9 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
 
           {/* MODAL nueva/editar nota */}
           {showAdd&&!cerrado&&(
-            <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
+            <div className="modal-bg"
               onClick={()=>{setShowAdd(false);setEditId(null);}}>
-              <div style={{background:t.card,borderRadius:16,padding:20,maxWidth:420,width:"100%",maxHeight:"90vh",overflowY:"auto"}}
+              <div className="modal" style={{maxWidth:420}}
                 onClick={e=>e.stopPropagation()}>
                 <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
                   <div style={{fontWeight:700,fontSize:15,color:t.text}}>{editId?"✏️ Editar":"➕ Nueva"} calificación</div>
@@ -1449,7 +1813,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                   <div style={{gridColumn:"1/-1"}}>
                     <div className="lbl">
                       Temas evaluados / Consigna
-                      {form.agendaId&&<span style={{fontSize:10,color:"#3B82F6",fontWeight:500,marginLeft:6}}>· sincronizado con agenda</span>}
+                      {form.agendaId&&<span style={{fontSize:10,color:"var(--accent)",fontWeight:500,marginLeft:6}}>· sincronizado con agenda</span>}
                       <span style={{fontSize:10,color:"#94A3B8",fontWeight:400,marginLeft:4}}>(soporta **negrita**, *itálica*, listas)</span>
                     </div>
                     <textarea className="inp" rows={3} style={{resize:"vertical",fontFamily:"inherit"}}
@@ -1521,7 +1885,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
 
           {/* Form objetivos */}
           {showObj&&(
-            <div className="card" style={{marginBottom:10,border:`1.5px solid #DDD6FE`}}>
+            <div className="card" style={{marginBottom:10,border:`1.5px solid var(--violet-bd)`}}>
               <div style={{fontWeight:600,fontSize:13,marginBottom:4,color:t.text}}>🎯 Objetivos — {TRI_LBL[tri-1]}</div>
               <div style={{fontSize:11,color:t.text3,marginBottom:10}}>Definí la nota que querés alcanzar en cada materia este trimestre.</div>
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
@@ -1585,7 +1949,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                           return (
                             <button style={{background:"none",border:"none",cursor:"pointer",padding:"2px 0",display:"flex",alignItems:"center",gap:3,marginTop:2}}
                               onClick={()=>setAgendaModal(modalData)}>
-                              <span style={{fontSize:10,color:"#3B82F6",fontWeight:600}}>ℹ️ Ver temas evaluados</span>
+                              <span style={{fontSize:10,color:"var(--accent)",fontWeight:600}}>ℹ️ Ver temas evaluados</span>
                             </button>
                           );
                         })()}
@@ -1633,10 +1997,10 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                 <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(90px,1fr))",gap:8}}>
                   {[
                     {label:"Total",     value:total,      color:t.text},
-                    {label:"Aprobados", value:aprobados,  color:"#059669"},
-                    {label:"Desaprob.", value:desaprob,   color:"#DC2626"},
-                    {label:"Pendientes",value:pendientes, color:"#C2410C"},
-                    ...(literales>0?[{label:"Literales",value:literales,color:"#6D28D9"}]:[]),
+                    {label:"Aprobados", value:aprobados,  color:"var(--ok-fg)"},
+                    {label:"Desaprob.", value:desaprob,   color:"var(--danger-fg)"},
+                    {label:"Pendientes",value:pendientes, color:"var(--warn-fg)"},
+                    ...(literales>0?[{label:"Literales",value:literales,color:"var(--violet-fg)"}]:[]),
                     ...(promFilt?[{label:"Promedio",value:promFilt,color:t.text,mono:true}]:[]),
                   ].map(m2=>(
                     <div key={m2.label} style={{background:t.hover,borderRadius:10,padding:"8px 10px",textAlign:"center"}}>
@@ -1666,7 +2030,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                       </div>
                       <div style={{display:"flex",alignItems:"center",gap:8}}>
                         {obj&&(
-                          <span style={{fontSize:10,color:alcanzado?"#059669":"#6D28D9",fontWeight:600}}>
+                          <span style={{fontSize:10,color:alcanzado?"var(--ok-fg)":"var(--violet-fg)",fontWeight:600}}>
                             {alcanzado?"✅":"🎯"} obj: {obj}
                           </span>
                         )}
@@ -1683,7 +2047,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                       {/* Línea de objetivo */}
                       {objPct&&(
                         <div style={{position:"absolute",top:-3,left:`${objPct}%`,width:2,height:13,
-                          background:"#6D28D9",borderRadius:1,transform:"translateX(-50%)"}}/>
+                          background:"var(--violet-fg)",borderRadius:1,transform:"translateX(-50%)"}}/>
                       )}
                     </div>
                   </div>
@@ -1692,7 +2056,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
             </div>
             <div style={{marginTop:8,display:"flex",gap:14,fontSize:10,color:t.text4}}>
               <span>▌ Promedio actual</span>
-              <span style={{color:"#6D28D9"}}>▌ Objetivo</span>
+              <span style={{color:"var(--violet-fg)"}}>▌ Objetivo</span>
               <span style={{color:"#10B981"}}>Verde = alcanzado</span>
               <span style={{color:"#F59E0B"}}>Amarillo = cerca</span>
               <span style={{color:"#EF4444"}}>Rojo = lejos</span>
@@ -1720,11 +2084,11 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
       {/* Modal detalle ítem de agenda */}
       {agendaModal&&(()=>{
         const a = agendaModal;
-        const tc = a.tipo==="Evaluación"?{bg:"#FEF2F2",c:"#DC2626"}:a.tipo==="TP"?{bg:"#FFF7ED",c:"#C2410C"}:{bg:"#F0FDF4",c:"#166534"};
+        const tc = a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:a.tipo==="TP"?{bg:"var(--warn-bg)",c:"var(--warn-fg)"}:{bg:"var(--ok-bg)",c:"var(--ok-fg)"};
         return (
-          <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
+          <div className="modal-bg"
             onClick={()=>setAgendaModal(null)}>
-            <div style={{background:t.card,borderRadius:16,padding:20,maxWidth:420,width:"100%",maxHeight:"85vh",overflowY:"auto"}}
+            <div className="modal" style={{maxWidth:420}}
               onClick={e=>e.stopPropagation()}>
               <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
                 <span style={{fontSize:13,fontWeight:700,padding:"3px 10px",borderRadius:99,background:tc.bg,color:tc.c}}>{a.tipo}</span>
@@ -1734,7 +2098,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
               <div style={{fontSize:12,color:t.text3,marginBottom:10,display:"flex",gap:12,flexWrap:"wrap"}}>
                 {a.fecha&&<span>📅 {fmtFull(a.fecha)}</span>}
                 <span style={{color:colMat(a.materiaId),fontWeight:600}}>● {nomMat(a.materiaId)}</span>
-                {a.estado&&<span style={{color:a.estado==="Completado"?"#059669":"#C2410C",fontWeight:600}}>{a.estado==="Completado"?"✅":"⏳"} {a.estado}</span>}
+                {a.estado&&<span style={{color:a.estado==="Completado"?"var(--ok-fg)":"var(--warn-fg)",fontWeight:600}}>{a.estado==="Completado"?"✅":"⏳"} {a.estado}</span>}
               </div>
               {a.detalle&&(
                 <div style={{background:t.hover,borderRadius:10,padding:"10px 12px",marginBottom:10}}>
@@ -1970,7 +2334,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
 
   return (
     <div>
-      <div className="sec-title">🗓 Agenda</div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="calendar" size={19}/></span>Agenda</div>
       <div className="sec-sub">Evaluaciones y tareas. Las evaluaciones se sincronizan con Calificaciones.</div>
 
       {/* Modal cargar nota desde agenda */}
@@ -2009,9 +2373,9 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
           setNotaObs("");
         };
         return (
-          <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.55)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
+          <div className="modal-bg"
             onClick={()=>setCargarNota(null)}>
-            <div style={{background:t.card,borderRadius:16,padding:20,maxWidth:380,width:"100%"}}
+            <div className="modal" style={{maxWidth:380}}
               onClick={e=>e.stopPropagation()}>
               <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
                 <div style={{fontWeight:700,fontSize:15,color:t.text}}>📝 Cargar nota</div>
@@ -2056,11 +2420,11 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
 
       {infoItem&&(()=>{
         const a = infoItem;
-        const tc = a.tipo==="Evaluación"?{bg:"#FEF2F2",c:"#DC2626"}:a.tipo==="TP"?{bg:"#FFF7ED",c:"#C2410C"}:{bg:"#F0FDF4",c:"#166634"};
+        const tc = a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:a.tipo==="TP"?{bg:"var(--warn-bg)",c:"var(--warn-fg)"}:{bg:"var(--ok-bg)",c:"var(--ok-fg)"};
         return (
-          <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
+          <div className="modal-bg"
             onClick={()=>setInfoItem(null)}>
-            <div style={{background:t.card,borderRadius:16,padding:20,maxWidth:420,width:"100%",maxHeight:"80vh",overflowY:"auto"}}
+            <div className="modal" style={{maxWidth:420}}
               onClick={e=>e.stopPropagation()}>
               {/* Header */}
               <div style={{display:"flex",alignItems:"flex-start",gap:10,marginBottom:14}}>
@@ -2088,8 +2452,8 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
               {/* Estado */}
               <div style={{marginBottom:10,display:"flex",alignItems:"center",gap:8}}>
                 <span style={{fontSize:11,color:t.text3,fontWeight:600}}>Estado:</span>
-                <span style={{fontSize:11,background:a.estado==="Pendiente"?"#FFF7ED":a.estado==="Evaluado"?"#ECFDF5":"#EFF6FF",
-                  color:a.estado==="Pendiente"?"#C2410C":a.estado==="Evaluado"?"#065F46":"#1D4ED8",
+                <span style={{fontSize:11,background:a.estado==="Pendiente"?"var(--warn-bg)":a.estado==="Evaluado"?"var(--ok-bg)":"var(--info-bg)",
+                  color:a.estado==="Pendiente"?"var(--warn-fg)":a.estado==="Evaluado"?"var(--ok-fg)":"var(--info-fg)",
                   padding:"2px 10px",borderRadius:99,fontWeight:600}}>{a.estado}</span>
               </div>
               {/* Detalle/Consigna */}
@@ -2117,7 +2481,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                           style={{display:"flex",alignItems:"center",gap:8,background:t.hover,borderRadius:8,padding:"8px 12px",textDecoration:"none"}}>
                           <span style={{fontSize:16}}>🔗</span>
                           <div style={{flex:1,minWidth:0}}>
-                            <div style={{fontWeight:600,fontSize:12,color:"#3B82F6"}}>{l.nombre||"Link"}</div>
+                            <div style={{fontWeight:600,fontSize:12,color:"var(--accent)"}}>{l.nombre||"Link"}</div>
                             <div style={{fontSize:10,color:"#94A3B8",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.url}</div>
                           </div>
                           <span style={{fontSize:12,color:"#94A3B8",flexShrink:0}}>↗</span>
@@ -2146,9 +2510,9 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
       </div>
 
       {showAdd&&(
-        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:999,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
+        <div className="modal-bg"
           onClick={()=>{setShowAdd(false);setEditId(null);}}>
-          <div style={{background:t.card,borderRadius:16,padding:20,maxWidth:480,width:"100%",maxHeight:"90vh",overflowY:"auto"}}
+          <div className="modal" style={{maxWidth:480}}
             onClick={e=>e.stopPropagation()}>
             <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
               <div style={{fontWeight:700,fontSize:15,color:t.text}}>{editId?"✏️ Editar":"➕ Nueva"} tarea / evaluación</div>
@@ -2236,7 +2600,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                 <tbody>
                   {activos.length===0&&<tr><td colSpan={6} style={{textAlign:"center",color:t.text4,padding:18}}>Sin items activos 🎉</td></tr>}
                   {activos.map(a=>{
-                    const tc=a.tipo==="Evaluación"?{bg:"#FEF2F2",c:"#DC2626"}:a.tipo==="TP"?{bg:"#FFF7ED",c:"#C2410C"}:{bg:"#F0FDF4",c:"#166634"};
+                    const tc=a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:a.tipo==="TP"?{bg:"var(--warn-bg)",c:"var(--warn-fg)"}:{bg:"var(--ok-bg)",c:"var(--ok-fg)"};
                     const hoyStr = today();
                     const manStr = manana();
                     const esHoy  = a.fecha === hoyStr;
@@ -2248,10 +2612,10 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                       : ["Pendiente","Entregado","Evaluado"];
                     return (
                       <tr key={a.id}>
-                        <td style={{fontFamily:"'DM Mono',monospace",fontSize:11,whiteSpace:"nowrap",color:urg?"#DC2626":t.text2,fontWeight:urg?700:400}}>
+                        <td style={{fontFamily:"'DM Mono',monospace",fontSize:11,whiteSpace:"nowrap",color:urg?"var(--danger-fg)":t.text2,fontWeight:urg?700:400}}>
                           {fmtFull(a.fecha)}
-                          {esHoy&&<span style={{display:"block",fontSize:9,color:"#DC2626"}}>¡Hoy!</span>}
-                          {esMana&&<span style={{display:"block",fontSize:9,color:"#DC2626"}}>¡Mañana!</span>}
+                          {esHoy&&<span style={{display:"block",fontSize:9,color:"var(--danger-fg)"}}>¡Hoy!</span>}
+                          {esMana&&<span style={{display:"block",fontSize:9,color:"var(--danger-fg)"}}>¡Mañana!</span>}
                         </td>
                         <td className="hm">
                           <span style={{display:"flex",alignItems:"center",gap:5}}>
@@ -2264,7 +2628,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                           <div style={{display:"flex",alignItems:"center",gap:5,marginBottom:2}}>
                             <div style={{width:6,height:6,borderRadius:"50%",background:colMat(a.materiaId),flexShrink:0}}/>
                             <span style={{fontSize:10,color:t.text3,fontWeight:600}}>{nomMat(a.materiaId)}</span>
-                            {(a.links?.length>0||a.link)&&<span style={{fontSize:9,color:"#3B82F6",background:"#EFF6FF",padding:"1px 5px",borderRadius:99,fontWeight:600}}>🔗</span>}
+                            {(a.links?.length>0||a.link)&&<span style={{fontSize:9,color:"var(--accent)",background:"var(--info-bg)",padding:"1px 5px",borderRadius:99,fontWeight:600}}>🔗</span>}
                           </div>
                           <div style={{color:t.text2,fontWeight:500,fontSize:12}}>{a.titulo}</div>
                           {a.detalle&&<div style={{fontSize:11,color:t.text3,marginTop:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:180}}>{a.detalle}</div>}
@@ -2277,7 +2641,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                         <td>
                           <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
                             {(a.tipo==="Evaluación"||a.tipo==="TP")&&a.estado==="Pendiente"&&calificaciones.some(c=>c.agendaId===a.id)&&(
-                              <button className="btn" style={{padding:"3px 7px",fontSize:10,background:"#F0FDF4",color:"#166534",border:"1.5px solid #BBF7D0",whiteSpace:"nowrap"}}
+                              <button className="btn" style={{padding:"3px 7px",fontSize:10,background:"var(--ok-bg)",color:"var(--ok-fg)",border:"1.5px solid var(--ok-bd)",whiteSpace:"nowrap"}}
                                 onClick={()=>setCargarNota({agendaId:a.id,materiaId:a.materiaId,titulo:a.titulo,fecha:a.fecha,tipoEval:a.tipoEval})}>
                                 📝 Nota
                               </button>
@@ -2318,7 +2682,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                       </tr></thead>
                       <tbody>
                         {archivados.map(a=>{
-                          const tc=a.tipo==="Evaluación"?{bg:"#FEF2F2",c:"#DC2626"}:a.tipo==="TP"?{bg:"#FFF7ED",c:"#C2410C"}:{bg:"#F0FDF4",c:"#166634"};
+                          const tc=a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:a.tipo==="TP"?{bg:"var(--warn-bg)",c:"var(--warn-fg)"}:{bg:"var(--ok-bg)",c:"var(--ok-fg)"};
                           return (
                             <tr key={a.id} style={{opacity:0.6}}>
                               <td style={{fontFamily:"'DM Mono',monospace",fontSize:11,whiteSpace:"nowrap",color:t.text3}}>{fmtFull(a.fecha)}</td>
@@ -2368,12 +2732,12 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
               return (
                 <div key={dia} style={{
                   minHeight:44,borderRadius:7,
-                  background:esp?"#FEF3C7":isT?t.activeNav:esFinDeSemana?t.hover:t.card,
-                  border:isT?`1.5px solid #3B82F6`:`1.5px solid ${t.border}`,
+                  background:esp?"var(--warn-bg)":isT?t.activeNav:esFinDeSemana?t.hover:t.card,
+                  border:isT?`1.5px solid var(--accent)`:`1.5px solid ${t.border}`,
                   padding:2,opacity:esFinDeSemana?0.6:1,
                 }}>
-                  <div style={{fontSize:10,fontWeight:isT?700:400,color:isT?"#3B82F6":esFinDeSemana?t.text4:t.text,marginBottom:1}}>{dia}</div>
-                  {esp&&<div style={{fontSize:8,color:"#92400E",background:"#FDE68A",borderRadius:2,padding:"1px 2px",overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>{esp.desc||esp.tipo}</div>}
+                  <div style={{fontSize:10,fontWeight:isT?700:400,color:isT?"var(--accent)":esFinDeSemana?t.text4:t.text,marginBottom:1}}>{dia}</div>
+                  {esp&&<div style={{fontSize:8,color:"var(--warn-fg)",background:"var(--warn-bd)",borderRadius:2,padding:"1px 2px",overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>{esp.desc||esp.tipo}</div>}
                   {evs.slice(0,2).map(ev=>(
                     <div key={ev.id} style={{fontSize:8,color:"#fff",background:colMat(ev.materiaId),borderRadius:2,padding:"1px 2px",marginBottom:1,overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>{ev.titulo.substring(0,9)}</div>
                   ))}
@@ -2437,7 +2801,7 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
 
   return (
     <div>
-      <div className="sec-title">🏫 Asistencia</div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="userCheck" size={19}/></span>Asistencia</div>
       <div className="sec-sub">Registro general con soporte de medias y registro por materia.</div>
 
       {/* Tabs */}
@@ -2450,13 +2814,13 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
         {/* KPIs */}
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(130px,1fr))",gap:10,marginBottom:14}}>
           <KPI label="Asistencia" value={`${pct}%`} color={alerta?"#EF4444":"#10B981"} sub={`${total} inasist.`} big tema={t}/>
-          <KPI label="Just." value={inasJ} color="#3B82F6" sub={inasJm?`+ ${inasJm} medias`:""} tema={t}/>
+          <KPI label="Just." value={inasJ} color="var(--accent)" sub={inasJm?`+ ${inasJm} medias`:""} tema={t}/>
           <KPI label="Injust." value={inasI} color="#EF4444" sub={inasIm?`+ ${inasIm} medias`:""} tema={t}/>
           <KPI label="Tardanzas" value={tard} color="#F59E0B" tema={t}/>
-          <KPI label="Total" value={total} color={alerta?"#EF4444":"#334155"} sub="equiv. enteras" tema={t}/>
+          <KPI label="Total" value={total} color={alerta?"#EF4444":t.text} sub="equiv. enteras" tema={t}/>
         </div>
 
-        {alerta&&<div style={{background:"#FEE2E2",border:"1.5px solid #FECACA",borderRadius:12,padding:"10px 14px",marginBottom:12,fontSize:13,color:"#DC2626",fontWeight:600}}>
+        {alerta&&<div style={{background:"var(--danger-bg)",border:"1.5px solid var(--danger-bd)",borderRadius:12,padding:"10px 14px",marginBottom:12,fontSize:13,color:"var(--danger-fg)",fontWeight:600}}>
           ⚠️ ¡Atención! Tenés {total} inasistencias. Te acercás al límite.
         </div>}
 
@@ -2504,15 +2868,15 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
                 <tbody>
                   {asistencia.length===0&&<tr><td colSpan={4} style={{textAlign:"center",color:t.text4,padding:18}}>Sin registros.</td></tr>}
                   {[...asistencia].sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(a=>{
-                    const cfg=a.tipo==="inasistencia_j"?{l:"Just.",bg:"#EFF6FF",c:"#2563EB"}
-                      :a.tipo==="inasistencia_i"?{l:"Injust.",bg:"#FEF2F2",c:"#DC2626"}
-                      :{l:"Tardanza",bg:"#FFFBEB",c:"#D97706"};
+                    const cfg=a.tipo==="inasistencia_j"?{l:"Just.",bg:"var(--info-bg)",c:"var(--info-fg)"}
+                      :a.tipo==="inasistencia_i"?{l:"Injust.",bg:"var(--danger-bg)",c:"var(--danger-fg)"}
+                      :{l:"Tardanza",bg:"var(--warn-bg)",c:"var(--warn-fg)"};
                     return (
                       <tr key={a.id}>
                         <td style={{fontFamily:"'DM Mono',monospace",fontSize:11,whiteSpace:"nowrap",color:t.text2}}>{fmtFull(a.fecha)}</td>
                         <td>
                           <span className="badge" style={{background:cfg.bg,color:cfg.c}}>{cfg.l}</span>
-                          {(()=>{const v=a.valor!==undefined?Number(a.valor):a.media?0.5:1; return v!==1?<span style={{marginLeft:4,fontSize:10,background:"#F5F3FF",color:"#6D28D9",padding:"1px 6px",borderRadius:99,fontWeight:600,fontFamily:"'DM Mono',monospace"}}>{v}</span>:null;})()}
+                          {(()=>{const v=a.valor!==undefined?Number(a.valor):a.media?0.5:1; return v!==1?<span style={{marginLeft:4,fontSize:10,background:"var(--violet-bg)",color:"var(--violet-fg)",padding:"1px 6px",borderRadius:99,fontWeight:600,fontFamily:"'DM Mono',monospace"}}>{v}</span>:null;})()}
                         </td>
                         <td className="hm" style={{color:t.text3}}>{a.obs||"—"}</td>
                         <td><button className="btn btn-danger" style={{padding:"3px 6px",fontSize:11}} onClick={()=>upd("asistencia",asistencia.filter(x=>x.id!==a.id))}>🗑</button></td>
@@ -2540,25 +2904,25 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
             const cerca = matLim && tot >= matLim * 0.7;
             const superado = matLim && tot >= matLim;
             return tot > 0 || matLim ? (
-              <div key={m.id} className="card" style={{border:superado?"1.5px solid #FECACA":cerca?"1.5px solid #FDE68A":`1.5px solid ${t.border}`}}>
+              <div key={m.id} className="card" style={{border:superado?"1.5px solid var(--danger-bd)":cerca?"1.5px solid var(--warn-bd)":`1.5px solid ${t.border}`}}>
                 <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:6}}>
                   <div style={{width:8,height:8,borderRadius:"50%",background:m.color}}/>
                   <span style={{fontWeight:600,fontSize:13,color:t.text}}>{m.nombre}</span>
                 </div>
                 <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-end"}}>
                   <div>
-                    <div style={{fontSize:26,fontWeight:800,fontFamily:"'DM Mono',monospace",color:superado?"#DC2626":cerca?"#D97706":t.text,lineHeight:1}}>{tot}</div>
+                    <div style={{fontSize:26,fontWeight:800,fontFamily:"'DM Mono',monospace",color:superado?"var(--danger-fg)":cerca?"var(--warn-fg)":t.text,lineHeight:1}}>{tot}</div>
                     <div style={{fontSize:10,color:t.text4}}>faltas{matLim?` / ${matLim} máx`:""}</div>
                   </div>
                   {matLim&&(
                     <div style={{height:40,width:40,borderRadius:"50%",border:`3px solid ${superado?"#EF4444":cerca?"#F59E0B":"#10B981"}`,
                       display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,fontWeight:700,
-                      color:superado?"#DC2626":cerca?"#D97706":"#059669"}}>
+                      color:superado?"var(--danger-fg)":cerca?"var(--warn-fg)":"var(--ok-fg)"}}>
                       {Math.round(tot/matLim*100)}%
                     </div>
                   )}
                 </div>
-                {superado&&<div style={{fontSize:11,color:"#DC2626",fontWeight:600,marginTop:4}}>⚠️ ¡Límite superado!</div>}
+                {superado&&<div style={{fontSize:11,color:"var(--danger-fg)",fontWeight:600,marginTop:4}}>⚠️ ¡Límite superado!</div>}
               </div>
             ) : null;
           }).filter(Boolean)}
@@ -2635,7 +2999,7 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
                 <tbody>
                   {asistenciaMateria.length===0&&<tr><td colSpan={4} style={{textAlign:"center",color:t.text4,padding:18}}>Sin registros.</td></tr>}
                   {[...asistenciaMateria].sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(a=>{
-                    const cfg=a.tipo==="inasistencia_j"?{l:"Just.",bg:"#EFF6FF",c:"#2563EB"}:{l:"Injust.",bg:"#FEF2F2",c:"#DC2626"};
+                    const cfg=a.tipo==="inasistencia_j"?{l:"Just.",bg:"var(--info-bg)",c:"var(--info-fg)"}:{l:"Injust.",bg:"var(--danger-bg)",c:"var(--danger-fg)"};
                     const m=(materias||[]).find(x=>x.id===a.materiaId);
                     return (
                       <tr key={a.id}>
@@ -2676,7 +3040,7 @@ function Profesores({materias,profesores:profesoresRaw,upd,colMat,nomMat,tema:t}
   };
   return (
     <div>
-      <div className="sec-title">👨‍🏫 Profesores</div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="users" size={19}/></span>Profesores</div>
       <div className="sec-sub">Información de tus docentes.</div>
       <div className="card" style={{marginBottom:12}}>
         <div style={{fontWeight:600,fontSize:13,marginBottom:8,color:t.text}}>{edit?"Editar":"Agregar"} profesor</div>
@@ -2706,7 +3070,7 @@ function Profesores({materias,profesores:profesoresRaw,upd,colMat,nomMat,tema:t}
               <button className="btn btn-ghost" style={{padding:"3px 6px",fontSize:11}} onClick={()=>{setEdit(p.id);setForm({materiaId:p.materiaId,nombre:p.nombre,email:p.email,obs:p.obs,estilo:p.estilo});}}>✏️</button>
               <button className="btn btn-danger" style={{padding:"3px 6px",fontSize:11}} onClick={()=>upd("profesores",profesores.filter(x=>x.id!==p.id))}>🗑</button>
             </div>
-            {p.email&&<div style={{fontSize:11,color:"#3B82F6",marginBottom:3}}>📧 {p.email}</div>}
+            {p.email&&<div style={{fontSize:11,color:"var(--accent)",marginBottom:3}}>📧 {p.email}</div>}
             {p.estilo&&<div style={{fontSize:11,color:t.text3,marginBottom:3}}>📋 {p.estilo}</div>}
             {p.obs&&<div style={{fontSize:11,color:t.text3,background:t.hover,borderRadius:7,padding:"5px 9px"}}>{p.obs}</div>}
           </div>
@@ -2738,7 +3102,7 @@ function Horario({materias,horario:horarioRaw,upd,colMat,nomMat,tema:t}) {
 
   return (
     <div>
-      <div className="sec-title">📅 Horario Semanal</div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="clock" size={19}/></span>Horario Semanal</div>
       <div className="sec-sub">Agregá bloques con hora de inicio y fin personalizados.</div>
 
       <div style={{display:"flex",gap:8,marginBottom:12}}>
@@ -2785,12 +3149,12 @@ function Horario({materias,horario:horarioRaw,upd,colMat,nomMat,tema:t}) {
           const esHoy=dia===todayN;
           return (
             <div key={dia} className="card" style={{
-              border:esHoy?`2px solid #3B82F6`:`1.5px solid ${t.border}`,
+              border:esHoy?`2px solid var(--accent)`:`1.5px solid ${t.border}`,
               padding:12,
             }}>
-              <div style={{fontWeight:700,fontSize:12,color:esHoy?"#3B82F6":t.text,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div style={{fontWeight:700,fontSize:12,color:esHoy?"var(--accent)":t.text,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
                 {dia}
-                {esHoy&&<span style={{fontSize:9,background:"#3B82F6",color:"#fff",padding:"1px 6px",borderRadius:99}}>HOY</span>}
+                {esHoy&&<span style={{fontSize:9,background:"var(--accent)",color:"#fff",padding:"1px 6px",borderRadius:99}}>HOY</span>}
               </div>
               {bloques.length===0&&(
                 <div style={{fontSize:11,color:t.text4,textAlign:"center",padding:"10px 0"}}>Sin clases</div>
@@ -2873,7 +3237,7 @@ function Estadisticas({materias,promedioMat,calificaciones,config,tema:t}) {
   return (
     <div>
       <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4,flexWrap:"wrap",gap:8}}>
-        <div className="sec-title">📈 Estadísticas</div>
+        <div className="sec-title"><span className="sec-ic"><Icon name="trending" size={19}/></span>Estadísticas</div>
         <button className="btn btn-ghost" onClick={imprimirAnual}>🖨️ Imprimir / PDF</button>
       </div>
       <div className="sec-sub">Rendimiento, comparaciones y predicciones.</div>
@@ -2884,8 +3248,8 @@ function Estadisticas({materias,promedioMat,calificaciones,config,tema:t}) {
           {allP.map((x,i)=>(
             <div key={x.m.id} style={{display:"flex",alignItems:"center",gap:10,marginBottom:9}}>
               <span style={{width:19,height:19,borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,fontWeight:700,flexShrink:0,
-                background:i===0?"#FEF3C7":i===1?"#F1F5F9":i===2?"#FEF2F2":t.hover,
-                color:i===0?"#D97706":t.text3}}>{i+1}</span>
+                background:i===0?"var(--warn-bg)":i===1?"var(--hover)":i===2?"var(--danger-bg)":t.hover,
+                color:i===0?"var(--warn-fg)":t.text3}}>{i+1}</span>
               <div style={{flex:1}}>
                 <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
                   <span style={{fontSize:12,fontWeight:500,color:t.text2}}>{x.m.nombre}</span>
@@ -2916,7 +3280,7 @@ function Estadisticas({materias,promedioMat,calificaciones,config,tema:t}) {
                       </div></td>
                       {vs.map((v,i)=>(
                         <td key={i} style={{textAlign:"center",fontFamily:"'DM Mono',monospace",fontSize:13,fontWeight:700,
-                          color:v?(v>=7?"#059669":v>=6?"#D97706":"#DC2626"):t.text4}}>
+                          color:v?(v>=7?"var(--ok-fg)":v>=6?"var(--warn-fg)":"var(--danger-fg)"):t.text4}}>
                           {v?v.toFixed(1):"—"}
                         </td>
                       ))}
@@ -2976,9 +3340,80 @@ function Estadisticas({materias,promedioMat,calificaciones,config,tema:t}) {
 
 
 // ════════════════════════════════════════════════════════════════════════════
+// CICLOS LECTIVOS (tarjeta dentro de Configuración)
+// ════════════════════════════════════════════════════════════════════════════
+function CiclosCard({ciclos,cicloActivo,onCambiar,onCrear,onEliminar,tema:t}) {
+  const siguiente = String(Math.max(...ciclos.map(Number).filter(Boolean), Number(anioActual()) - 1) + 1);
+  const [anio,   setAnio]   = useState(siguiente);
+  const [copiar, setCopiar] = useState(true);
+  const [error,  setError]  = useState("");
+  const hoyAnio = Number(anioActual());
+
+  const crear = () => {
+    const err = onCrear(anio, copiar);
+    if (err) { setError(err); return; }
+    setError(""); setAnio(String(Number(anio) + 1));
+  };
+  const eliminar = (a) => {
+    const txt = window.prompt(`Vas a eliminar el ciclo ${a} con TODAS sus materias, notas, agenda y asistencias. Esto no se puede deshacer.\n\nPara confirmar, escribí el año (${a}):`);
+    if (txt === null) return;
+    if (txt.trim() !== a) { alert("El año no coincide. No se eliminó nada."); return; }
+    onEliminar(a);
+  };
+
+  return (
+    <div className="card" style={{marginBottom:14}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+        <Icon name="folder" size={18} style={{color:"var(--accent)"}}/>
+        <div style={{fontWeight:700,fontSize:14,color:t.text}}>Ciclos lectivos</div>
+      </div>
+      <div style={{fontSize:12.5,color:t.text3,marginBottom:14,lineHeight:1.55}}>
+        Cada ciclo guarda sus propias materias, notas, agenda, asistencia, horario y fechas. Al cambiar de ciclo, toda la app muestra solo la información de ese año; los demás quedan guardados.
+      </div>
+
+      <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:16}}>
+        {[...ciclos].reverse().map(c=>{
+          const activo = c===cicloActivo;
+          return (
+            <div key={c} className={`ciclo-row${activo?" active":""}`}>
+              <span className="ciclo-year">{c}</span>
+              {activo
+                ? <span className="badge" style={{background:"var(--accent)",color:"#fff"}}>Viendo ahora</span>
+                : Number(c)<hoyAnio && <span className="badge" style={{background:"var(--warn-bg)",color:"var(--warn-fg)"}}>Anterior</span>}
+              <span style={{flex:1}}/>
+              {!activo&&<button className="btn btn-ghost" style={{padding:"6px 12px"}} onClick={()=>onCambiar(c)}>Ver este ciclo</button>}
+              {!activo&&ciclos.length>1&&<button className="btn btn-danger" style={{padding:"6px 10px"}} title={`Eliminar ciclo ${c}`} onClick={()=>eliminar(c)}>🗑</button>}
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{borderTop:`1px solid ${t.border}`,paddingTop:14}}>
+        <div style={{fontWeight:600,fontSize:13,color:t.text,marginBottom:10}}>Nuevo ciclo lectivo</div>
+        <div className="rw">
+          <div style={{width:110}}>
+            <div className="lbl">Año</div>
+            <input className="inp" inputMode="numeric" maxLength={4} value={anio}
+              onChange={e=>{setAnio(e.target.value.replace(/\D/g,""));setError("");}}
+              onKeyDown={e=>e.key==="Enter"&&crear()} placeholder="2027"
+              style={{fontFamily:"'DM Mono',monospace",fontWeight:700}}/>
+          </div>
+          <button className="btn btn-primary" onClick={crear}>+ Crear ciclo {anio}</button>
+        </div>
+        <label style={{display:"flex",alignItems:"flex-start",gap:8,marginTop:12,fontSize:12.5,color:t.text2,cursor:"pointer",lineHeight:1.45}}>
+          <input type="checkbox" checked={copiar} onChange={e=>setCopiar(e.target.checked)} style={{width:15,height:15,marginTop:2}}/>
+          <span>Copiar materias, profesores y horario del ciclo que estás viendo ({cicloActivo}). Las notas, la agenda y la asistencia empiezan vacías.</span>
+        </label>
+        {error&&<div style={{marginTop:10,fontSize:12.5,fontWeight:600,color:"var(--danger-fg)"}}>{error}</div>}
+      </div>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // CONFIGURACIÓN
 // ════════════════════════════════════════════════════════════════════════════
-function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRaw,enlaces:enlacesRaw,upd,setData,save,user,conectarCalendar,tema:t}) {
+function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRaw,enlaces:enlacesRaw,upd,user,conectarCalendar,ciclos,cicloActivo,onCambiar,onCrear,onEliminar,onReset,tema:t}) {
   const config         = configRaw || INIT.config;
   const trimestres     = triRaw    || INIT.trimestres;
   const diasEspeciales = diasRaw   || [];
@@ -2997,21 +3432,20 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
     setFormD(f=>({...f,desc:""}));
   };
   const reset=()=>{
-    if (!window.confirm("¿Resetear TODOS los datos?")) return;
-    const nd={...INIT,config:{...INIT.config,alumno:user.displayName||"Estudiante"}};
-    setData(nd); save(nd);
+    if (!window.confirm(`¿Resetear todos los datos del ciclo ${cicloActivo}? Los demás ciclos no se tocan.`)) return;
+    onReset();
   };
 
   return (
     <div>
-      <div className="sec-title">⚙️ Configuración</div>
-      <div className="sec-sub">Datos personales y calendario escolar.</div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="sliders" size={19}/></span>Configuración</div>
+      <div className="sec-sub">Ciclos lectivos, datos personales y calendario escolar.</div>
+      <CiclosCard ciclos={ciclos} cicloActivo={cicloActivo} onCambiar={onCambiar} onCrear={onCrear} onEliminar={onEliminar} tema={t}/>
       <div className="g2" style={{marginBottom:14}}>
         <div className="card">
           <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}>👤 Datos Personales</div>
           <div style={{marginBottom:8}}><div className="lbl">Nombre</div><input className="inp" value={formC.alumno} onChange={e=>setFormC(f=>({...f,alumno:e.target.value}))}/></div>
           <div style={{marginBottom:8}}><div className="lbl">Institución</div><input className="inp" value={formC.nombre} onChange={e=>setFormC(f=>({...f,nombre:e.target.value}))}/></div>
-          <div style={{marginBottom:8}}><div className="lbl">Año lectivo</div><input className="inp" value={formC.anio} onChange={e=>setFormC(f=>({...f,anio:e.target.value}))}/></div>
           <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:12,cursor:"pointer"}} onClick={()=>setFormC(f=>({...f,motivacion:!f.motivacion}))}>
             <input type="checkbox" checked={formC.motivacion} readOnly style={{width:14,height:14}}/>
             <span style={{fontSize:13,color:t.text2}}>Mostrar frase motivacional</span>
@@ -3019,7 +3453,7 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
           <button className="btn btn-primary" onClick={saveC}>Guardar</button>
           <div style={{marginTop:14,paddingTop:12,borderTop:`1.5px solid ${t.border}`}}>
             <div style={{display:"flex",alignItems:"center",gap:9,marginBottom:10}}>
-              <img src={user.photoURL} alt="" style={{width:30,height:30,borderRadius:"50%"}}/>
+              <Avatar user={user} size={30}/>
               <div>
                 <div style={{fontSize:12,fontWeight:600,color:t.text}}>{user.displayName}</div>
                 <div style={{fontSize:10,color:t.text4}}>{user.email}</div>
@@ -3041,7 +3475,7 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
           </div>
         </div>
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}>📆 Fechas de Trimestres</div>
+          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}>📆 Fechas de Trimestres · {cicloActivo}</div>
           {[0,1,2].map(i=>(
             <div key={i} style={{marginBottom:10}}>
               <div style={{fontWeight:600,fontSize:12,color:t.text2,marginBottom:4}}>{TRI_LBL[i]}</div>
@@ -3081,9 +3515,9 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
               <thead><tr><th>Fecha</th><th>Tipo</th><th>Descripción</th><th/></tr></thead>
               <tbody>
                 {[...diasEspeciales].sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(d=>{
-                  const cfg=d.tipo==="feriado"?{bg:"#FEF3C7",c:"#92400E",l:"Feriado"}
-                    :d.tipo==="vacaciones"?{bg:"#EFF6FF",c:"#1D4ED8",l:"Vacaciones"}
-                    :{bg:"#F0FDF4",c:"#166534",l:"Festivo"};
+                  const cfg=d.tipo==="feriado"?{bg:"var(--warn-bg)",c:"var(--warn-fg)",l:"Feriado"}
+                    :d.tipo==="vacaciones"?{bg:"var(--info-bg)",c:"var(--info-fg)",l:"Vacaciones"}
+                    :{bg:"var(--ok-bg)",c:"var(--ok-fg)",l:"Festivo"};
                   return (
                     <tr key={d.id}>
                       <td style={{fontFamily:"'DM Mono',monospace",fontSize:11,whiteSpace:"nowrap",color:t.text2}}>{fmtFull(d.fecha)}</td>
@@ -3143,10 +3577,10 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
         )}
       </div>
 
-      <div className="card" style={{border:"1.5px solid #FEE2E2"}}>
-        <div style={{fontWeight:700,fontSize:14,color:"#DC2626",marginBottom:5}}>⚠️ Zona de Peligro</div>
-        <div style={{fontSize:13,color:t.text3,marginBottom:10}}>Elimina todos tus datos permanentemente.</div>
-        <button className="btn btn-danger" onClick={reset}>🗑 Resetear todos los datos</button>
+      <div className="card" style={{border:"1.5px solid var(--danger-bg)"}}>
+        <div style={{fontWeight:700,fontSize:14,color:"var(--danger-fg)",marginBottom:5}}>⚠️ Zona de Peligro</div>
+        <div style={{fontSize:13,color:t.text3,marginBottom:10}}>Elimina todos los datos del ciclo {cicloActivo} (materias, notas, agenda, asistencia…). Los otros ciclos no se tocan.</div>
+        <button className="btn btn-danger" onClick={reset}>🗑 Resetear ciclo {cicloActivo}</button>
       </div>
     </div>
   );
@@ -3170,12 +3604,12 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
   const esNum = v => v !== "PENDIENTE" && !isNaN(Number(v)) && v?.trim() !== "";
 
   const notaStyle = (valor) => {
-    if (valor === "PENDIENTE") return {display:"inline-block",padding:"2px 9px",borderRadius:99,fontWeight:700,fontSize:12,fontFamily:"'DM Mono',monospace",background:"#FFF7ED",color:"#C2410C"};
-    if (!esNum(valor)) return {display:"inline-block",padding:"2px 9px",borderRadius:99,fontWeight:700,fontSize:12,fontFamily:"'DM Mono',monospace",background:"#F5F3FF",color:"#6D28D9"};
+    if (valor === "PENDIENTE") return {display:"inline-block",padding:"2px 9px",borderRadius:99,fontWeight:700,fontSize:12,fontFamily:"'DM Mono',monospace",background:"var(--warn-bg)",color:"var(--warn-fg)"};
+    if (!esNum(valor)) return {display:"inline-block",padding:"2px 9px",borderRadius:99,fontWeight:700,fontSize:12,fontFamily:"'DM Mono',monospace",background:"var(--violet-bg)",color:"var(--violet-fg)"};
     const n = Number(valor);
     return {display:"inline-block",padding:"2px 9px",borderRadius:99,fontWeight:700,fontSize:12,fontFamily:"'DM Mono',monospace",
-      background:n>=7?"#ECFDF5":n>=6?"#FFFBEB":"#FEF2F2",
-      color:n>=7?"#065F46":n>=6?"#92400E":"#991B1B"};
+      background:n>=7?"var(--ok-bg)":n>=6?"var(--warn-bg)":"var(--danger-bg)",
+      color:n>=7?"var(--ok-fg)":n>=6?"var(--warn-fg)":"var(--danger-fg)"};
   };
 
   const generarPDF = () => {
@@ -3286,7 +3720,7 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
 
   return (
     <div>
-      <div className="sec-title">📄 Informes</div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="file" size={19}/></span>Informes</div>
       <div className="sec-sub">Generá un PDF de tus calificaciones por trimestre o anual.</div>
 
       <div className="card" style={{marginBottom:14}}>
@@ -3340,13 +3774,13 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
                         const vt=promedioMat(m.id,t2);
                         return (
                           <span key={t2} style={{fontSize:10,color:t.text4,fontFamily:"'DM Mono',monospace"}}>
-                            {["1°T","2°T","3°T"][t2-1]}: <strong style={{color:vt?vt>=7?"#059669":vt>=6?"#D97706":"#DC2626":t.text4}}>{vt?vt.toFixed(1):"—"}</strong>
+                            {["1°T","2°T","3°T"][t2-1]}: <strong style={{color:vt?vt>=7?"var(--ok-fg)":vt>=6?"var(--warn-fg)":"var(--danger-fg)":t.text4}}>{vt?vt.toFixed(1):"—"}</strong>
                           </span>
                         );
                       })}
                     </div>
                   )}
-                  <span style={{fontSize:14,fontWeight:800,fontFamily:"'DM Mono',monospace",color:v?v>=7?"#059669":v>=6?"#D97706":"#DC2626":t.text4}}>
+                  <span style={{fontSize:14,fontWeight:800,fontFamily:"'DM Mono',monospace",color:v?v>=7?"var(--ok-fg)":v>=6?"var(--warn-fg)":"var(--danger-fg)":t.text4}}>
                     {v?v.toFixed(1):"—"}
                   </span>
                   <span style={{fontSize:10,color:t.text4}}>({calsM.length} nota{calsM.length!==1?"s":""})</span>
@@ -3362,9 +3796,9 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
                 : Math.ceil(ps.reduce((a,b)=>a+b,0)/ps.length*2)/2
               : null;
             return pg?(
-              <div style={{marginTop:10,padding:"10px 14px",background:"#EFF6FF",border:"1.5px solid #BFDBFE",borderRadius:10,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                <span style={{fontSize:13,fontWeight:600,color:"#1D4ED8"}}>Promedio General</span>
-                <span style={{fontSize:22,fontWeight:800,fontFamily:"'DM Mono',monospace",color:"#1D4ED8"}}>{pg.toFixed(2)}</span>
+              <div style={{marginTop:10,padding:"10px 14px",background:"var(--info-bg)",border:"1.5px solid var(--info-bd)",borderRadius:10,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <span style={{fontSize:13,fontWeight:600,color:"var(--info-fg)"}}>Promedio General</span>
+                <span style={{fontSize:22,fontWeight:800,fontFamily:"'DM Mono',monospace",color:"var(--info-fg)"}}>{pg.toFixed(2)}</span>
               </div>
             ):null;
           })()}
