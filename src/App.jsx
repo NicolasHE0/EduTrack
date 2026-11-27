@@ -189,6 +189,11 @@ const SEM_DARK = `
 
 // ── Íconos (SVG de línea, sin dependencias) ───────────────────────────────────
 const ICONS = {
+  link:      '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  edit:      '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  trash:     '<path d="M3 6h18"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  message:   '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  info:      '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
   dashboard: '<rect width="7" height="9" x="3" y="3" rx="1.5"/><rect width="7" height="5" x="14" y="3" rx="1.5"/><rect width="7" height="9" x="14" y="12" rx="1.5"/><rect width="7" height="5" x="3" y="16" rx="1.5"/>',
   book:      '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
   chart:     '<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
@@ -345,6 +350,20 @@ tr:hover td{background:${t.rowHover};}
 .gcals{display:grid;grid-template-columns:1fr 260px;gap:16px;}
 .gasist{display:grid;grid-template-columns:260px 1fr;gap:16px;}
 .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+.only-mob{display:none;}
+.gcals>*{min-width:0;}
+@media (max-width:760px){.only-mob{display:block;}}
+.mat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;}
+.mat-card{position:relative;overflow:hidden;cursor:pointer;padding:14px 14px 13px 18px;transition:transform .15s,box-shadow .15s;}
+.mat-card:hover{transform:translateY(-2px);}
+.mat-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--mc);}
+.mat-avg{font-family:'DM Mono',monospace;font-weight:800;font-size:24px;line-height:1;}
+.mat-bar{height:6px;border-radius:99px;background:${t.hover};overflow:hidden;margin-top:10px;}
+.mat-bar>i{display:block;height:100%;border-radius:99px;background:var(--mc);}
+.nota-list{display:flex;flex-direction:column;gap:8px;}
+.nota-item{display:flex;align-items:center;gap:12px;padding:12px 13px 12px 15px;border-radius:14px;background:${t.card};border:1px solid ${t.border};position:relative;overflow:hidden;}
+.nota-item::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--mc);}
+.nota-big{min-width:46px;height:46px;padding:0 8px;border-radius:13px;display:grid;place-items:center;font-family:'DM Mono',monospace;font-weight:800;font-size:19px;flex-shrink:0;}
 .saving-dot{width:7px;height:7px;border-radius:50%;background:#10B981;display:inline-block;animation:pulse 1.5s infinite;}
 
 /* Modales (en el celular se muestran como hoja desde abajo) */
@@ -394,6 +413,9 @@ tr:hover td{background:${t.rowHover};}
   .btn{padding:9px 12px;font-size:12.5px;min-height:38px;}
   th,td{padding:8px 8px;font-size:12px;}
   .hm{display:none!important;}
+  .only-desk{display:none!important;}
+  .cal-bar select{flex:1 1 calc(50% - 4px)!important;min-width:0!important;}
+  .cal-bar .btn{flex:1 1 auto;white-space:nowrap;justify-content:center;}
   .inp{padding:10px 12px;font-size:16px;}
   .rw{gap:8px;}
   .lbl{font-size:10px;}
@@ -945,7 +967,7 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
       <div className="gkpi" style={{marginBottom:16}}>
         <KPI label="Promedio" value={promedioGeneral} color={rendC} sub="general anual" big icon="award" tema={t}/>
         <KPI label="Asistencia" value={`${pct}%`} color="var(--accent)" sub={`${inasT} inasist.`} icon="userCheck" tema={t}/>
-        <KPI label="Tardanzas" value={tard} color="#F59E0B" sub="registradas" icon="clock" tema={t}/>
+        <KPI label="Tardanzas" value={tard} color="var(--warn-fg)" sub="registradas" icon="clock" tema={t}/>
         <KPI label="Materias" value={(materias||[]).length} color="#8B5CF6" sub="activas" icon="book" tema={t}/>
         <KPI label="Pendientes" value={(agenda||[]).filter(a=>a.estado==="Pendiente").length} color="#EF4444" sub="sin entregar" icon="list" tema={t}/>
       </div>
@@ -961,7 +983,7 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
       {/* Tabla de fechas de trimestres */}
       {(trimestres||[]).some(tr=>tr.inicio||tr.fin)&&(
         <div className="card" style={{marginBottom:14}}>
-          <div style={{fontWeight:700,fontSize:13,color:t.text,marginBottom:10}}>📅 Fechas del año</div>
+          <div style={{fontWeight:700,fontSize:13,color:t.text,marginBottom:10}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Fechas del año</div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6}}>
             {(trimestres||[]).map((tr,i)=>(
               <div key={i} style={{background:t.hover,borderRadius:10,padding:"8px 10px",textAlign:"center"}}>
@@ -1091,7 +1113,7 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
 
         return (
           <div className="card" style={{marginBottom:14}}>
-            <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}>📅 Hoy — {todayN}</div>
+            <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Hoy — {todayN}</div>
             <div style={{display:"flex",flexDirection:"column",gap:6}}>
               {bloquesHoy.map(b=>{
                 const inicio=toMin(b.horaInicio), fin=toMin(b.horaFin);
@@ -1133,7 +1155,7 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
 
       <div className="g2" style={{marginBottom:14}}>
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}>📊 Promedios por Materia</div>
+          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="chart" size={15}/></span>Promedios por Materia</div>
           {(materias||[]).map(m=>{
             const v=promedioMat(m.id);
             return (
@@ -1150,7 +1172,7 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
           })}
         </div>
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}>📅 Próximas Entregas</div>
+          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Próximas Entregas</div>
           {proxEv.length===0&&<div style={{color:t.text4,fontSize:13}}>Sin entregas próximas 🎉</div>}
           {proxEv.map(ev=>{
             const hoyStr = today();
@@ -1176,14 +1198,14 @@ function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,pr
         </div>
       </div>
       <div className="card" style={{marginBottom:14}}>
-        <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}>📈 Evolución Trimestral</div>
+        <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="trending" size={15}/></span>Evolución Trimestral</div>
         <BarChart materias={(materias||[]).slice(0,6)} promedioMat={promedioMat} tema={t}/>
       </div>
 
       {/* Enlaces rápidos */}
       {(enlaces||[]).length>0&&(
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}>🔗 Enlaces Rápidos</div>
+          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="link" size={15}/></span>Enlaces Rápidos</div>
           <div style={{display:"flex",flexWrap:"wrap",gap:10}}>
             {(enlaces||[]).map(e=>(
               <a key={e.id} href={e.url} target="_blank" rel="noopener noreferrer"
@@ -1286,7 +1308,7 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
         {/* Promedios por trimestre + anual */}
         {m.escala!=="literal"&&(
           <div className="card" style={{marginBottom:12}}>
-            <div style={{fontWeight:700,fontSize:13,color:t.text,marginBottom:10}}>📊 Promedios</div>
+            <div style={{fontWeight:700,fontSize:13,color:t.text,marginBottom:10}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="chart" size={15}/></span>Promedios</div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(100px,1fr))",gap:8}}>
               {[1,2,3].map(tri=>{
                 const v=promedioMat(m.id,tri);
@@ -1324,7 +1346,7 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
                     <div style={{flex:1,minWidth:0}}>
                       <div style={{fontSize:12,color:t.text,fontWeight:600}}>{c.desc||c.tipo||"—"}</div>
                       <div style={{fontSize:10,color:t.text4}}>{c.fecha?fmtFull(c.fecha):"—"} · {TRI_LBL[(c.trimestre||1)-1]}</div>
-                      {c.obs&&<div style={{fontSize:11,color:t.text3,marginTop:3,whiteSpace:"pre-wrap"}}>💬 {c.obs}</div>}
+                      {c.obs&&<div style={{fontSize:11,color:t.text3,marginTop:3,whiteSpace:"pre-wrap"}}>{c.obs}</div>}
                     </div>
                     <span style={{fontSize:11,color:t.text4}}>{c.tipo}</span>
                   </div>
@@ -1335,7 +1357,7 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
 
         {/* Evaluaciones recientes de agenda */}
         <div className="card">
-          <div style={{fontWeight:700,fontSize:13,color:t.text,marginBottom:10}}>🗓 Evaluaciones en agenda</div>
+          <div style={{fontWeight:700,fontSize:13,color:t.text,marginBottom:10}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Evaluaciones en agenda</div>
           {agEvals.length===0
             ? <div style={{color:t.text4,fontSize:12,textAlign:"center",padding:"12px 0"}}>Sin evaluaciones en agenda.</div>
             : <div style={{display:"flex",flexDirection:"column",gap:8}}>
@@ -1378,7 +1400,7 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
                 <button key={esc} className={`btn ${form.escala===esc?"btn-primary":"btn-ghost"}`}
                   style={{padding:"7px 14px",fontSize:12}}
                   onClick={()=>setForm(f=>({...f,escala:esc}))}>
-                  {esc==="numerica"?"🔢 Numérica":"🔤 Literal"}
+                  {esc==="numerica"?"Numérica":"Literal"}
                 </button>
               ))}
             </div>
@@ -1399,25 +1421,44 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
         </div>
         {form.escala==="literal"&&(
           <div style={{marginTop:10,padding:"8px 12px",background:t.hover,borderRadius:8,fontSize:12,color:t.text3}}>
-            ℹ️ Las materias con escala literal (S, MB, B, R, I, etc.) <strong>no influyen en el promedio general</strong>.
+            Las materias con escala literal (S, MB, B, R, I, etc.) <strong>no influyen en el promedio general</strong>.
           </div>
         )}
       </div>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(200px,1fr))",gap:10}}>
-        {(materias||[]).map(m=>(
-          <div key={m.id} className="card" style={{display:"flex",alignItems:"center",gap:10,padding:"11px 13px",cursor:"pointer"}}
-            onClick={()=>setVistaMateria(m.id)}>
-            <div style={{width:11,height:38,borderRadius:5,background:m.color,flexShrink:0}}/>
-            <div style={{flex:1,minWidth:0}}>
-              <div style={{fontWeight:600,fontSize:13,color:t.text}}>{m.nombre}</div>
-              <div style={{fontSize:10,color:t.text4,marginTop:1}}>{m.escala==="literal"?"🔤 Literal":"🔢 Numérica"}</div>
+      <div className="mat-grid">
+        {(materias||[]).map(m=>{
+          const prom = m.escala==="literal" ? null : promedioMat(m.id);
+          const cals = (calificaciones||[]).filter(c=>c.materiaId===m.id);
+          const pend = cals.filter(c=>c.valor==="PENDIENTE").length;
+          const col  = prom==null ? t.text4 : prom>=7 ? "var(--ok-fg)" : prom>=6 ? "var(--warn-fg)" : "var(--danger-fg)";
+          return (
+            <div key={m.id} className="card mat-card" style={{"--mc":m.color}} onClick={()=>setVistaMateria(m.id)}>
+              <div style={{display:"flex",alignItems:"flex-start",gap:8}}>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontWeight:700,fontSize:14,color:t.text,lineHeight:1.25}}>{m.nombre}</div>
+                  <div style={{fontSize:11,color:t.text4,marginTop:3}}>{m.escala==="literal"?"Escala literal":"Escala numérica"}</div>
+                </div>
+                <div style={{display:"flex",gap:2,margin:"-4px -6px 0 0"}}>
+                  <button className="icon-btn" aria-label="Editar materia" title="Editar" style={{width:30,height:30}}
+                    onClick={e=>{e.stopPropagation();setEdit(m.id);setForm({nombre:m.nombre,color:m.color,escala:m.escala||"numerica"});window.scrollTo({top:0,behavior:"smooth"});}}><Icon name="edit" size={14}/></button>
+                  <button className="icon-btn" aria-label="Eliminar materia" title="Eliminar" style={{width:30,height:30,color:"var(--danger-fg)"}}
+                    onClick={e=>{e.stopPropagation();upd(materias.filter(x=>x.id!==m.id));}}><Icon name="trash" size={14}/></button>
+                </div>
+              </div>
+              <div style={{display:"flex",alignItems:"flex-end",justifyContent:"space-between",marginTop:12}}>
+                <div>
+                  <div className="mat-avg" style={{color:col}}>{m.escala==="literal"?"—":prom!=null?prom.toFixed(1):"—"}</div>
+                  <div style={{fontSize:10,color:t.text4,marginTop:3,textTransform:"uppercase",letterSpacing:".04em",fontWeight:600}}>{m.escala==="literal"?"sin promedio":"promedio anual"}</div>
+                </div>
+                <div style={{textAlign:"right",fontSize:11,color:t.text3,lineHeight:1.5}}>
+                  <div>{cals.length} {cals.length===1?"nota":"notas"}</div>
+                  {pend>0&&<div style={{color:"var(--warn-fg)",fontWeight:600}}>{pend} pendiente{pend>1?"s":""}</div>}
+                </div>
+              </div>
+              {m.escala!=="literal"&&<div className="mat-bar"><i style={{width:`${prom!=null?Math.min(100,prom*10):0}%`}}/></div>}
             </div>
-            <button className="btn btn-ghost" style={{padding:"4px 7px",fontSize:11}}
-              onClick={e=>{e.stopPropagation();setEdit(m.id);setForm({nombre:m.nombre,color:m.color,escala:m.escala||"numerica"});}}>✏️</button>
-            <button className="btn btn-danger" style={{padding:"4px 7px",fontSize:11}}
-              onClick={e=>{e.stopPropagation();upd(materias.filter(x=>x.id!==m.id));}}>🗑</button>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -1712,7 +1753,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                   <div style={{flex:1,minWidth:0}}>
                     <div style={{fontSize:12,color:t.text2,fontWeight:500}}>{c.desc||c.tipo||"—"}</div>
                     <div style={{fontSize:10,color:t.text4}}>{c.tipo} · {c.fecha?fmtFull(c.fecha):"Sin fecha"}</div>
-                    {c.obs&&<div style={{fontSize:11,color:t.text3,marginTop:3,whiteSpace:"pre-wrap"}}>💬 {c.obs}</div>}
+                    {c.obs&&<div style={{fontSize:11,color:t.text3,marginTop:3,whiteSpace:"pre-wrap"}}>{c.obs}</div>}
                   </div>
                 </div>
               ))}
@@ -1745,21 +1786,21 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
       <div className="gcals">
         <div>
           {/* Toolbar */}
-          <div style={{display:"flex",gap:8,marginBottom:10,flexWrap:"wrap",alignItems:"center"}}>
+          <div className="cal-bar" style={{display:"flex",gap:8,marginBottom:10,flexWrap:"wrap",alignItems:"center"}}>
             <select className="inp" style={{flex:1,minWidth:120}} value={ms} onChange={e=>setMs(e.target.value)}>
               <option value="all">Todas las materias</option>
               {(materias||[]).map(m=><option key={m.id} value={m.id}>{m.nombre}</option>)}
             </select>
             <select className="inp" style={{flex:1,minWidth:120}} value={orden} onChange={e=>setOrden(e.target.value)}>
-              <option value="fecha_desc">📅 Más reciente</option>
-              <option value="fecha_asc">📅 Más antigua</option>
-              <option value="nota_desc">⬆️ Mayor nota</option>
-              <option value="nota_asc">⬇️ Menor nota</option>
+              <option value="fecha_desc">Más reciente</option>
+              <option value="fecha_asc">Más antigua</option>
+              <option value="nota_desc">Mayor nota</option>
+              <option value="nota_asc">Menor nota</option>
             </select>
             {!cerrado&&tri>0&&<button className="btn btn-primary" onClick={openAdd}>+ Nota</button>}
             {tri>0&&<button className="btn" style={{background:"var(--violet-bg)",color:"var(--violet-fg)",border:"1.5px solid var(--violet-bd)"}} onClick={abrirObjetivos}>🎯 Objetivos</button>}
-            {!cerrado&&tri>0&&<button className="btn" style={{background:"var(--ok-bg)",color:"var(--ok-fg)",border:"1.5px solid var(--ok-bd)"}} onClick={cerrar}>🔒 Cerrar</button>}
-            <button className="btn btn-ghost" onClick={()=>setShowCalc(true)}>🧮 Calculadora</button>
+            {!cerrado&&tri>0&&<button className="btn" style={{background:"var(--ok-bg)",color:"var(--ok-fg)",border:"1.5px solid var(--ok-bd)"}} onClick={cerrar}>Cerrar</button>}
+            <button className="btn btn-ghost" onClick={()=>setShowCalc(true)}>Calculadora</button>
             <button className="btn btn-ghost" onClick={()=>{
               const prom = (materias||[]).map(m=>({m,v:promedioMat(m.id,tri)}));
               const rows = calificaciones.filter(c=>c.trimestre===tri).map(c=>`
@@ -1779,7 +1820,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                 <script>window.onload=function(){window.print();}<\/script>
                 </body></html>`);
               w.document.close();
-            }}>🖨️ Imprimir / PDF</button>
+            }}>Imprimir / PDF</button>
           </div>
 
           {/* MODAL nueva/editar nota */}
@@ -1909,8 +1950,68 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
             </div>
           )}
 
-          {/* Tabla */}
-          <div className="card">
+          {/* Resumen rápido (toca para ir a las métricas del final) */}
+          {(()=>{
+            const num = filt.filter(c=>c.valor!=="PENDIENTE"&&!isNaN(Number(c.valor))&&c.valor?.trim()!=="");
+            const apr = num.filter(c=>Number(c.valor)>=6).length;
+            const des = num.length-apr;
+            const pen = filt.filter(c=>c.valor==="PENDIENTE").length;
+            const prm = num.length ? (num.reduce((a,c)=>a+Number(c.valor),0)/num.length).toFixed(2) : null;
+            const chipS = (bg,fg)=>({background:bg,color:fg,borderRadius:99,padding:"4px 10px",fontSize:12,fontWeight:700,whiteSpace:"nowrap"});
+            return (
+              <div style={{display:"flex",gap:6,alignItems:"center",marginBottom:10,flexWrap:"wrap"}}>
+                <span style={chipS(t.hover,t.text)}>{filt.length} {filt.length===1?"nota":"notas"}</span>
+                {apr>0&&<span style={chipS("var(--ok-bg)","var(--ok-fg)")}>{apr} aprob.</span>}
+                {des>0&&<span style={chipS("var(--danger-bg)","var(--danger-fg)")}>{des} desaprob.</span>}
+                {pen>0&&<span style={chipS("var(--warn-bg)","var(--warn-fg)")}>{pen} pend.</span>}
+                {prm&&<span style={{...chipS(t.hover,t.text),fontFamily:"'DM Mono',monospace"}}>Prom. {prm}</span>}
+                <button className="btn btn-ghost" style={{marginLeft:"auto",padding:"4px 10px",fontSize:12,minHeight:30,whiteSpace:"nowrap"}}
+                  onClick={()=>document.getElementById("cal-metricas")?.scrollIntoView({behavior:"smooth",block:"start"})}>Ir al final ↓</button>
+              </div>
+            );
+          })()}
+
+          {/* Lista móvil */}
+          <div className="only-mob">
+            {filt.length===0&&<div className="card" style={{textAlign:"center",color:t.text4,padding:"22px 0"}}>Sin calificaciones.</div>}
+            <div className="nota-list">
+              {filt.map(c=>{
+                const agItem = c.agendaId ? (agenda||[]).find(a=>a.id===c.agendaId) : null;
+                const detalle = agItem?.detalle || c.detalle;
+                const nst = notaStyle(c.valor);
+                return (
+                  <div key={c.id} className="nota-item" style={{"--mc":colMat(c.materiaId)}}>
+                    <div style={{flex:1,minWidth:0}}>
+                      <button style={{background:"none",border:"none",cursor:"pointer",padding:0,textAlign:"left",maxWidth:"100%"}} onClick={()=>setMatDetalle(c.materiaId)}>
+                        <span style={{color:t.text,fontSize:14,fontWeight:700}}>{nomMat(c.materiaId)}</span>
+                      </button>
+                      <div style={{fontSize:11,color:t.text3,marginTop:2}}>
+                        {[c.tipo, c.fecha?fmtFull(c.fecha):null, tri===0?TRI_LBL[(c.trimestre||1)-1]:null].filter(Boolean).join(" · ")}
+                      </div>
+                      {c.desc&&<div style={{fontSize:12,color:t.text2,marginTop:3,fontStyle:"italic"}}>{c.desc}</div>}
+                      {c.obs&&<div style={{fontSize:11,color:t.text2,marginTop:5,background:t.hover,borderLeft:"3px solid var(--warn-fg)",borderRadius:6,padding:"4px 8px",whiteSpace:"pre-wrap"}}>{c.obs}</div>}
+                      {detalle&&(
+                        <button style={{background:"none",border:"none",cursor:"pointer",padding:"4px 0 0",display:"flex",alignItems:"center",gap:4,color:"var(--accent)",fontSize:11,fontWeight:600}}
+                          onClick={()=>setAgendaModal(agItem?agItem:{titulo:c.desc||"Temas evaluados",detalle:c.detalle,tipo:c.tipo,fecha:c.fecha,materiaId:c.materiaId})}>
+                          <Icon name="info" size={12}/>Ver temas evaluados
+                        </button>
+                      )}
+                    </div>
+                    <div className="nota-big" style={{background:nst.background,color:nst.color}}>{c.valor==="PENDIENTE"?"…":c.valor}</div>
+                    {!cerrado&&(
+                      <div style={{display:"flex",flexDirection:"column",gap:2}}>
+                        <button className="icon-btn" aria-label="Editar" style={{width:30,height:30}} onClick={()=>openEdit(c)}><Icon name="edit" size={14}/></button>
+                        <button className="icon-btn" aria-label="Eliminar" style={{width:30,height:30,color:"var(--danger-fg)"}} onClick={()=>upd("calificaciones",calificaciones.filter(x=>x.id!==c.id))}><Icon name="trash" size={14}/></button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Tabla (escritorio) */}
+          <div className="card only-desk">
             <div className="tscroll">
               <table>
                 <thead><tr>
@@ -1938,7 +2039,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                           {c.tipo&&<span>· {c.tipo}</span>}
                         </div>
                         {c.desc&&<div style={{fontSize:11,color:t.text3,marginTop:2,fontStyle:"italic"}}>{c.desc}</div>}
-                        {c.obs&&<div style={{fontSize:11,color:t.text2,marginTop:4,background:t.hover,borderLeft:"3px solid #F59E0B",borderRadius:6,padding:"4px 8px",whiteSpace:"pre-wrap"}}>💬 {c.obs}</div>}
+                        {c.obs&&<div style={{fontSize:11,color:t.text2,marginTop:4,background:t.hover,borderLeft:"3px solid #F59E0B",borderRadius:6,padding:"4px 8px",whiteSpace:"pre-wrap"}}>{c.obs}</div>}
                         {(()=>{
                           const agItem = c.agendaId ? (agenda||[]).find(a=>a.id===c.agendaId) : null;
                           const detalle = agItem?.detalle || c.detalle;
@@ -1949,7 +2050,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                           return (
                             <button style={{background:"none",border:"none",cursor:"pointer",padding:"2px 0",display:"flex",alignItems:"center",gap:3,marginTop:2}}
                               onClick={()=>setAgendaModal(modalData)}>
-                              <span style={{fontSize:10,color:"var(--accent)",fontWeight:600}}>ℹ️ Ver temas evaluados</span>
+                              <span style={{fontSize:10,color:"var(--accent)",fontWeight:600}}>Ver temas evaluados</span>
                             </button>
                           );
                         })()}
@@ -1961,8 +2062,8 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                       {!cerrado&&(
                         <td>
                           <div style={{display:"flex",gap:4}}>
-                            <button className="btn btn-ghost" style={{padding:"3px 6px",fontSize:11}} onClick={()=>openEdit(c)}>✏️</button>
-                            <button className="btn btn-danger" style={{padding:"3px 6px",fontSize:11}} onClick={()=>upd("calificaciones",calificaciones.filter(x=>x.id!==c.id))}>🗑</button>
+                            <button className="btn btn-ghost" style={{padding:"3px 6px",fontSize:11}} onClick={()=>openEdit(c)} aria-label="Editar"><Icon name="edit" size={13}/></button>
+                            <button className="btn btn-danger" style={{padding:"3px 6px",fontSize:11}} onClick={()=>upd("calificaciones",calificaciones.filter(x=>x.id!==c.id))} aria-label="Eliminar"><Icon name="trash" size={13}/></button>
                           </div>
                         </td>
                       )}
@@ -1989,7 +2090,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
               tri>0 ? TRI_LBL[tri-1] : "Todos los trimestres",
             ].filter(Boolean).join(" · ");
             return (
-              <div className="card" style={{marginTop:10}}>
+              <div id="cal-metricas" className="card" style={{marginTop:10,scrollMarginTop:70}}>
                 <div style={{fontWeight:700,fontSize:12,marginBottom:10,color:t.text,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:6}}>
                   <span>📊 Métricas</span>
                   <span style={{fontSize:10,color:t.text4,fontWeight:400}}>{contexto}</span>
@@ -2806,22 +2907,43 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
 
       {/* Tabs */}
       <div style={{display:"flex",gap:8,marginBottom:14}}>
-        <button className={`btn ${seccion==="general"?"btn-primary":"btn-ghost"}`} onClick={()=>setSeccion("general")}>📋 General</button>
-        <button className={`btn ${seccion==="materia"?"btn-primary":"btn-ghost"}`} onClick={()=>setSeccion("materia")}>📚 Por Materia</button>
+        <button className={`btn ${seccion==="general"?"btn-primary":"btn-ghost"}`} onClick={()=>setSeccion("general")}>General</button>
+        <button className={`btn ${seccion==="materia"?"btn-primary":"btn-ghost"}`} onClick={()=>setSeccion("materia")}>Por materia</button>
       </div>
 
       {seccion==="general"&&(<>
+        {/* Indicador circular */}
+        {(()=>{
+          const R=44, C=2*Math.PI*R, p=Math.max(0,Math.min(100,Number(pct)));
+          const col = alerta?"var(--danger-fg)":p>=90?"var(--ok-fg)":"var(--warn-fg)";
+          return (
+            <div className="card" style={{display:"flex",alignItems:"center",gap:18,marginBottom:12}}>
+              <div style={{position:"relative",width:104,height:104,flexShrink:0}}>
+                <svg width="104" height="104" viewBox="0 0 104 104" style={{transform:"rotate(-90deg)"}}>
+                  <circle cx="52" cy="52" r={R} fill="none" stroke={t.hover} strokeWidth="9"/>
+                  <circle cx="52" cy="52" r={R} fill="none" stroke={col} strokeWidth="9" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C*(1-p/100)} style={{transition:"stroke-dashoffset .6s ease"}}/>
+                </svg>
+                <div style={{position:"absolute",inset:0,display:"grid",placeItems:"center",textAlign:"center"}}>
+                  <div><div style={{fontFamily:"'DM Mono',monospace",fontWeight:800,fontSize:20,color:col,lineHeight:1}}>{pct}%</div><div style={{fontSize:9,color:t.text4,textTransform:"uppercase",letterSpacing:".05em",marginTop:3,fontWeight:600}}>asistencia</div></div>
+                </div>
+              </div>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontWeight:700,fontSize:15,color:t.text}}>{total} {total===1?"inasistencia acumulada":"inasistencias acumuladas"}</div>
+                <div style={{fontSize:12,color:t.text3,marginTop:4,lineHeight:1.5}}>Calculado sobre 180 días. {alerta?"Estás en zona de atención.":"Vas bien, seguí así."}</div>
+              </div>
+            </div>
+          );
+        })()}
         {/* KPIs */}
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(130px,1fr))",gap:10,marginBottom:14}}>
-          <KPI label="Asistencia" value={`${pct}%`} color={alerta?"#EF4444":"#10B981"} sub={`${total} inasist.`} big tema={t}/>
           <KPI label="Just." value={inasJ} color="var(--accent)" sub={inasJm?`+ ${inasJm} medias`:""} tema={t}/>
-          <KPI label="Injust." value={inasI} color="#EF4444" sub={inasIm?`+ ${inasIm} medias`:""} tema={t}/>
-          <KPI label="Tardanzas" value={tard} color="#F59E0B" tema={t}/>
-          <KPI label="Total" value={total} color={alerta?"#EF4444":t.text} sub="equiv. enteras" tema={t}/>
+          <KPI label="Injust." value={inasI} color="var(--danger-fg)" sub={inasIm?`+ ${inasIm} medias`:""} tema={t}/>
+          <KPI label="Tardanzas" value={tard} color="var(--warn-fg)" tema={t}/>
+          <KPI label="Total" value={total} color={alerta?"var(--danger-fg)":t.text} sub="equiv. enteras" tema={t}/>
         </div>
 
-        {alerta&&<div style={{background:"var(--danger-bg)",border:"1.5px solid var(--danger-bd)",borderRadius:12,padding:"10px 14px",marginBottom:12,fontSize:13,color:"var(--danger-fg)",fontWeight:600}}>
-          ⚠️ ¡Atención! Tenés {total} inasistencias. Te acercás al límite.
+        {alerta&&<div style={{background:"var(--danger-bg)",border:"1.5px solid var(--danger-bd)",borderRadius:12,padding:"10px 14px",marginBottom:12,fontSize:13,color:"var(--danger-fg)",fontWeight:600,display:"flex",gap:8,alignItems:"center"}}>
+          <Icon name="alert" size={16}/>¡Atención! Tenés {total} inasistencias. Te acercás al límite.
         </div>}
 
         <div className="gasist">
@@ -2922,7 +3044,7 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
                     </div>
                   )}
                 </div>
-                {superado&&<div style={{fontSize:11,color:"var(--danger-fg)",fontWeight:600,marginTop:4}}>⚠️ ¡Límite superado!</div>}
+                {superado&&<div style={{fontSize:11,color:"var(--danger-fg)",fontWeight:600,marginTop:4}}>¡Límite superado!</div>}
               </div>
             ) : null;
           }).filter(Boolean)}
@@ -2930,7 +3052,7 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
 
         {/* Configurar límites por materia */}
         <div className="card" style={{marginBottom:14}}>
-          <div style={{fontWeight:700,fontSize:13,marginBottom:10,color:t.text}}>⚙️ Límite de faltas por materia</div>
+          <div style={{fontWeight:700,fontSize:13,marginBottom:10,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="sliders" size={15}/></span>Límite de faltas por materia</div>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:10}}>
             {(materias||[]).map(m=>(
               <div key={m.id} style={{display:"flex",alignItems:"center",gap:8}}>
@@ -3261,7 +3383,7 @@ function Estadisticas({materias,promedioMat,calificaciones,config,tema:t}) {
           ))}
         </div>
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}>📊 Comparación Trimestral</div>
+          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="chart" size={15}/></span>Comparación Trimestral</div>
           <div className="tscroll">
             <table>
               <thead><tr>
@@ -3297,7 +3419,7 @@ function Estadisticas({materias,promedioMat,calificaciones,config,tema:t}) {
         </div>
       </div>
       <div className="card">
-        <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}>📈 Evolución por Materia</div>
+        <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="trending" size={15}/></span>Evolución por Materia</div>
         <div style={{overflowX:"auto"}}>
           <svg width="100%" height="190" viewBox="0 0 540 175" preserveAspectRatio="xMidYMid meet" style={{minWidth:280}}>
             {[2,4,6,8,10].map(v=>(
@@ -3443,7 +3565,7 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
       <CiclosCard ciclos={ciclos} cicloActivo={cicloActivo} onCambiar={onCambiar} onCrear={onCrear} onEliminar={onEliminar} tema={t}/>
       <div className="g2" style={{marginBottom:14}}>
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}>👤 Datos Personales</div>
+          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="users" size={15}/></span>Datos Personales</div>
           <div style={{marginBottom:8}}><div className="lbl">Nombre</div><input className="inp" value={formC.alumno} onChange={e=>setFormC(f=>({...f,alumno:e.target.value}))}/></div>
           <div style={{marginBottom:8}}><div className="lbl">Institución</div><input className="inp" value={formC.nombre} onChange={e=>setFormC(f=>({...f,nombre:e.target.value}))}/></div>
           <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:12,cursor:"pointer"}} onClick={()=>setFormC(f=>({...f,motivacion:!f.motivacion}))}>
@@ -3475,7 +3597,7 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
           </div>
         </div>
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}>📆 Fechas de Trimestres · {cicloActivo}</div>
+          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Fechas de Trimestres · {cicloActivo}</div>
           {[0,1,2].map(i=>(
             <div key={i} style={{marginBottom:10}}>
               <div style={{fontWeight:600,fontSize:12,color:t.text2,marginBottom:4}}>{TRI_LBL[i]}</div>
@@ -3494,7 +3616,7 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
       </div>
 
       <div className="card" style={{marginBottom:12}}>
-        <div style={{fontWeight:700,fontSize:14,marginBottom:10,color:t.text}}>🗓 Feriados, Vacaciones y Festivos</div>
+        <div style={{fontWeight:700,fontSize:14,marginBottom:10,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Feriados, Vacaciones y Festivos</div>
         <div className="rw" style={{marginBottom:10}}>
           <div><div className="lbl">Fecha</div><input type="date" className="inp" value={formD.fecha} onChange={e=>setFormD(f=>({...f,fecha:e.target.value}))}/></div>
           <div><div className="lbl">Tipo</div>
@@ -3535,7 +3657,7 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
 
       {/* Enlaces rápidos */}
       <div className="card" style={{marginBottom:12}}>
-        <div style={{fontWeight:700,fontSize:14,marginBottom:10,color:t.text}}>🔗 Enlaces Rápidos</div>
+        <div style={{fontWeight:700,fontSize:14,marginBottom:10,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="link" size={15}/></span>Enlaces Rápidos</div>
         <div style={{fontSize:12,color:t.text3,marginBottom:10}}>Agregá accesos directos que aparecen en el Dashboard.</div>
         <div className="rw" style={{marginBottom:10}}>
           <div style={{width:58}}>
@@ -3578,7 +3700,7 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
       </div>
 
       <div className="card" style={{border:"1.5px solid var(--danger-bg)"}}>
-        <div style={{fontWeight:700,fontSize:14,color:"var(--danger-fg)",marginBottom:5}}>⚠️ Zona de Peligro</div>
+        <div style={{fontWeight:700,fontSize:14,color:"var(--danger-fg)",marginBottom:5}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7}}><Icon name="alert" size={15}/></span>Zona de Peligro</div>
         <div style={{fontSize:13,color:t.text3,marginBottom:10}}>Elimina todos los datos del ciclo {cicloActivo} (materias, notas, agenda, asistencia…). Los otros ciclos no se tocan.</div>
         <button className="btn btn-danger" onClick={reset}>🗑 Resetear ciclo {cicloActivo}</button>
       </div>
@@ -3822,7 +3944,7 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
                       <div style={{flex:1,minWidth:0}}>
                         <span style={{fontSize:11,color:t.text2}}>{c.desc||c.tipo||"—"}</span>
                         {c.tipo&&c.desc&&<span style={{fontSize:10,color:t.text4}}> · {c.tipo}</span>}
-                        {c.obs&&<div style={{fontSize:10,color:t.text3,marginTop:2,whiteSpace:"pre-wrap"}}>💬 {c.obs}</div>}
+                        {c.obs&&<div style={{fontSize:10,color:t.text3,marginTop:2,whiteSpace:"pre-wrap"}}>{c.obs}</div>}
                       </div>
                       <span style={{fontSize:10,color:t.text4,fontFamily:"'DM Mono',monospace",whiteSpace:"nowrap"}}>{c.fecha?fmtFull(c.fecha):"—"}</span>
                       {tipo==="anual"&&<span style={{fontSize:9,color:t.text4,background:t.hover,padding:"1px 5px",borderRadius:99}}>{TRI_LBL[(c.trimestre||1)-1]}</span>}
