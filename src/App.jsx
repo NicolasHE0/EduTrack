@@ -88,7 +88,7 @@ const avisar = (msg) => {
     document.getElementById("et-toast")?.remove();
     const el = document.createElement("div");
     el.id = "et-toast"; el.setAttribute("role","alert"); el.textContent = msg;
-    el.style.cssText = "position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 14px);transform:translateX(-50%);z-index:99999;background:#B91C1C;color:#fff;padding:11px 18px;border-radius:12px;font:600 13.5px/1.35 'DM Sans',system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28);max-width:calc(100vw - 32px);text-align:center;";
+    el.style.cssText = "position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 14px);transform:translateX(-50%);z-index:99999;width:max-content;background:#B91C1C;color:#fff;padding:11px 18px;border-radius:12px;font:600 13.5px/1.35 'DM Sans',system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28);max-width:calc(100vw - 32px);text-align:center;";
     document.body.appendChild(el);
     setTimeout(()=>el.remove(), 3500);
   } catch(e) {}
@@ -203,6 +203,7 @@ const SEM_DARK = `
 
 // ── Íconos (SVG de línea, sin dependencias) ───────────────────────────────────
 const ICONS = {
+  home:      '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   chevL:     '<path d="M15 18l-6-6 6-6"/>',
   chevR:     '<path d="M9 18l6-6-6-6"/>',
   plus:      '<path d="M12 5v14"/><path d="M5 12h14"/>',
@@ -371,6 +372,10 @@ tr:hover td{background:${t.rowHover};}
 .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;}
 .only-mob{display:none;}
 .gcals>*{min-width:0;}
+.hoy-row{display:flex;align-items:center;gap:12px;padding:11px 12px 11px 17px;border-radius:14px;background:${t.card};border:1px solid ${t.border};position:relative;overflow:hidden;}
+.hoy-row::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--mc,${t.border});}
+.hoy-check{width:30px;height:30px;border-radius:50%;border:2px solid ${t.border};background:transparent;display:grid;place-items:center;cursor:pointer;color:transparent;flex-shrink:0;transition:all .15s;padding:0;}
+button.hoy-check:hover,button.hoy-check:active{border-color:var(--ok-fg);color:var(--ok-fg);background:var(--ok-bg);}
 .inp.err{border-color:var(--danger-fg)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--danger-fg) 18%,transparent);}
 .fld-err{color:var(--danger-fg);font-size:11.5px;font-weight:600;margin-top:4px;}
 .ag-grp{display:flex;align-items:center;gap:8px;margin:18px 2px 8px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.07em;color:${t.text3};}
@@ -508,7 +513,7 @@ export default function App() {
   const [cycle,        setCycle]        = useState(CICLO_VACIO);                            // datos del ciclo activo
   const [cycleReady,   setCycleReady]   = useState(false);
   const [saving,       setSaving]       = useState(false);
-  const [tab,          setTab]          = useState("dashboard");
+  const [tab,          setTab]          = useState("hoy");
   const [sideOpen,     setSideOpen]     = useState(false);
   const [darkPref]                      = useState(() => { try { return localStorage.getItem("et_dark") === "1"; } catch(_) { return false; } });
 
@@ -837,7 +842,8 @@ export default function App() {
   );
 
   const PAGES = [
-    {id:"dashboard",icon:"dashboard",label:"Dashboard"},
+    {id:"hoy",icon:"home",label:"Hoy"},
+    {id:"dashboard",icon:"dashboard",label:"Resumen"},
     {id:"materias",icon:"book",label:"Materias"},
     {id:"calificaciones",icon:"chart",label:"Calificaciones"},
     {id:"agenda",icon:"calendar",label:"Agenda"},
@@ -849,7 +855,7 @@ export default function App() {
     {id:"configuracion",icon:"sliders",label:"Configuración"},
   ];
   const BOT = [
-    {id:"dashboard",icon:"dashboard",label:"Inicio"},
+    {id:"hoy",icon:"home",label:"Hoy"},
     {id:"calificaciones",icon:"chart",label:"Notas"},
     {id:"agenda",icon:"calendar",label:"Agenda"},
     {id:"informes",icon:"file",label:"Informes"},
@@ -929,6 +935,7 @@ export default function App() {
           {!cycleReady ? (
             <div className="load-box"><span className="spinner"/>Cargando ciclo {cicloActivo}…</div>
           ) : (<>
+            {tab==="hoy"            && <Hoy {...sp} go={go}/>}
             {tab==="dashboard"      && <Dashboard      {...sp} promedioGeneral={promedioGeneral}/>}
             {tab==="materias"       && <Materias        materias={materias} calificaciones={calificaciones} agenda={agenda} trimestres={trimestres} upd={v=>upd("materias",v)} promedioMat={promedioMat} colMat={colMat} nomMat={nomMat} tema={tema}/>}
             {tab==="calificaciones" && <Calificaciones  {...sp}/>}
@@ -955,6 +962,127 @@ export default function App() {
           ))}
         </div>
       </nav>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// HOY
+// ════════════════════════════════════════════════════════════════════════════
+function Hoy({materias,agenda,horario,diasEspeciales,config,upd,colMat,nomMat,go,tema:t}) {
+  const [ahora,setAhora] = useState(()=>new Date());
+  useEffect(()=>{ const i=setInterval(()=>setAhora(new Date()),60000); return ()=>clearInterval(i); },[]);
+  const hoyStr  = today();
+  const hora    = ahora.getHours();
+  const saludo  = hora<12?"Buenos días":hora<19?"Buenas tardes":"Buenas noches";
+  const nombre  = (config?.alumno||"").trim().split(" ")[0];
+  const fechaTxt= (f=>f.charAt(0).toUpperCase()+f.slice(1))(ahora.toLocaleDateString("es-AR",{weekday:"long",day:"numeric",month:"long"}));
+  const diaNom  = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"][ahora.getDay()];
+  const nowMin  = ahora.getHours()*60+ahora.getMinutes();
+  const toMin   = h => { const [a,b]=(h||"0:0").split(":").map(Number); return a*60+(b||0); };
+  const clases  = (horario||[]).filter(h=>h.dia===diaNom).sort((a,b)=>(a.horaInicio||"").localeCompare(b.horaInicio||""));
+  const sigIdx  = clases.findIndex(c=>toMin(c.horaInicio)>nowMin);
+  const esp     = (diasEspeciales||[]).find(d=>d.fecha===hoyStr);
+  const diff    = a => Math.round((new Date(a.fecha+"T00:00")-new Date(hoyStr+"T00:00"))/864e5);
+  const pend    = (agenda||[]).filter(a=>a.estado==="Pendiente" && !(a.tipo==="Evaluación"&&diff(a)<0)).sort((a,b)=>a.fecha.localeCompare(b.fecha));
+  const grupos  = [
+    ["Atrasadas",    pend.filter(a=>diff(a)<0),  true],
+    ["Para hoy",     pend.filter(a=>diff(a)===0)],
+    ["Para mañana",  pend.filter(a=>diff(a)===1)],
+  ].filter(g=>g[1].length>0);
+  const semana  = pend.filter(a=>diff(a)>=2&&diff(a)<=7);
+  const hecho   = a => upd("agenda",(agenda||[]).map(x=>x.id===a.id?{...x,estado:x.tipo==="Tarea"?"Completado":"Entregado"}:x));
+  const tipoC   = a => a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:a.tipo==="TP"?{bg:"var(--warn-bg)",c:"var(--warn-fg)"}:{bg:"var(--ok-bg)",c:"var(--ok-fg)"};
+  const diaCorto= a => new Date(a.fecha+"T00:00").toLocaleDateString("es-AR",{weekday:"short",day:"numeric"}).replace(".","");
+  const totalHoy= grupos.reduce((n,g)=>n+g[1].length,0);
+
+  const fila = (a,atrasada) => (
+    <div key={a.id} className="hoy-row" style={{"--mc":colMat(a.materiaId)}}>
+      {a.tipo!=="Evaluación"
+        ? <button className="hoy-check" aria-label="Marcar como hecha" title="Marcar como hecha" onClick={()=>hecho(a)}><Icon name="check" size={16}/></button>
+        : <span className="hoy-check" style={{borderStyle:"dashed",cursor:"default",color:"var(--danger-fg)",borderColor:"var(--danger-bd)"}}><Icon name="alert" size={14}/></span>}
+      <div style={{flex:1,minWidth:0}} onClick={()=>go("agenda")}>
+        <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+          <span className="badge" style={{background:tipoC(a).bg,color:tipoC(a).c}}>{a.tipo}</span>
+          <span style={{fontSize:12,color:t.text3,fontWeight:600}}>{nomMat(a.materiaId)}</span>
+        </div>
+        <div style={{fontWeight:700,fontSize:14,color:t.text,marginTop:3,lineHeight:1.3,wordBreak:"break-word"}}>{a.titulo}</div>
+      </div>
+      {atrasada&&<span style={{fontSize:11,fontWeight:700,color:"var(--danger-fg)",whiteSpace:"nowrap"}}>Hace {-diff(a)} {-diff(a)===1?"día":"días"}</span>}
+    </div>
+  );
+
+  return (
+    <div>
+      <div style={{marginBottom:16}}>
+        <div style={{fontSize:12,fontWeight:700,color:t.text3,letterSpacing:".05em",textTransform:"uppercase"}}>{fechaTxt}</div>
+        <div style={{fontSize:26,fontWeight:800,letterSpacing:"-.02em",color:t.text,lineHeight:1.15,marginTop:2}}>{saludo}{nombre?`, ${nombre}`:""}</div>
+        {esp&&<div className="info-box" style={{marginTop:10}}>{esp.desc||esp.tipo}</div>}
+      </div>
+
+      <div className="ag-grp" style={{marginTop:0}}>Clases de hoy<i>{clases.length}</i></div>
+      {(horario||[]).length===0
+        ? <div className="card" style={{textAlign:"center",padding:"20px 14px",color:t.text3,fontSize:13}}>
+            Todavía no cargaste tu horario.
+            <div><button className="btn btn-ghost" style={{marginTop:10}} onClick={()=>go("horario")}>Cargar horario</button></div>
+          </div>
+        : clases.length===0
+          ? <div className="card" style={{textAlign:"center",padding:"18px 14px",color:t.text3,fontSize:13}}>{esp?"Hoy no hay clases.":`No tenés clases el ${diaNom.toLowerCase()}.`}</div>
+          : <div className="ag-list">
+              {clases.map((c,i)=>{
+                const ini=toMin(c.horaInicio), fin=toMin(c.horaFin);
+                const ahoraC = ini<=nowMin && nowMin<fin;
+                const pasada = fin<=nowMin;
+                return (
+                  <div key={c.id} className="hoy-row" style={{"--mc":colMat(c.materiaId),opacity:pasada?.5:1}}>
+                    <div style={{textAlign:"center",minWidth:46,fontFamily:"'DM Mono',monospace",fontSize:11,color:t.text3,lineHeight:1.35}}>
+                      <b style={{display:"block",fontSize:14,color:t.text}}>{c.horaInicio}</b>{c.horaFin}
+                    </div>
+                    <div style={{flex:1,minWidth:0}}>
+                      <div style={{fontWeight:700,fontSize:14,color:t.text}}>{nomMat(c.materiaId)}</div>
+                      {c.aula&&<div style={{fontSize:12,color:t.text3,marginTop:1}}>Aula {c.aula}</div>}
+                    </div>
+                    {ahoraC&&<span className="badge" style={{background:"var(--accent)",color:"#fff"}}>En curso</span>}
+                    {!ahoraC&&i===sigIdx&&<span className="badge" style={{background:"var(--info-bg)",color:"var(--info-fg)"}}>Siguiente</span>}
+                  </div>
+                );
+              })}
+            </div>}
+
+      <div className="ag-grp">Pendiente<i>{totalHoy}</i></div>
+      {totalHoy===0&&(
+        <div className="card" style={{textAlign:"center",padding:"26px 16px",color:t.text3}}>
+          <div style={{display:"inline-grid",placeItems:"center",width:44,height:44,borderRadius:13,background:"var(--ok-bg)",color:"var(--ok-fg)",marginBottom:8}}><Icon name="check" size={22}/></div>
+          <div style={{fontWeight:700,color:t.text,fontSize:15}}>Nada urgente</div>
+          <div style={{fontSize:12.5,marginTop:3}}>No tenés tareas para hoy ni para mañana.</div>
+        </div>
+      )}
+      {grupos.map(([lbl,items,atr])=>(
+        <div key={lbl} style={{marginBottom:10}}>
+          <div style={{fontSize:11,fontWeight:800,letterSpacing:".06em",textTransform:"uppercase",color:atr?"var(--danger-fg)":t.text4,margin:"2px 2px 6px"}}>{lbl}</div>
+          <div className="ag-list">{items.map(a=>fila(a,atr))}</div>
+        </div>
+      ))}
+
+      {semana.length>0&&(<>
+        <div className="ag-grp">Esta semana<i>{semana.length}</i></div>
+        <div className="ag-list">
+          {semana.map(a=>(
+            <div key={a.id} className="hoy-row" style={{"--mc":colMat(a.materiaId),cursor:"pointer"}} onClick={()=>go("agenda")}>
+              <div style={{minWidth:46,textAlign:"center",fontSize:12,fontWeight:700,color:t.text2,textTransform:"capitalize",lineHeight:1.25}}>{diaCorto(a)}</div>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontWeight:700,fontSize:14,color:t.text,lineHeight:1.3}}>{a.titulo}</div>
+                <div style={{fontSize:12,color:t.text3,marginTop:1}}>{nomMat(a.materiaId)}</div>
+              </div>
+              <span className="badge" style={{background:tipoC(a).bg,color:tipoC(a).c}}>{a.tipo}</span>
+            </div>
+          ))}
+        </div>
+      </>)}
+
+      <div style={{marginTop:16}}>
+        <button className="btn btn-ghost" onClick={()=>go("agenda")}><span className="seg-ic"><Icon name="calendar" size={15}/></span>Ver agenda completa</button>
+      </div>
     </div>
   );
 }
@@ -3313,35 +3441,77 @@ function Profesores({materias,profesores:profesoresRaw,upd,colMat,nomMat,tema:t}
 // ════════════════════════════════════════════════════════════════════════════
 function Horario({materias,horario:horarioRaw,upd,colMat,nomMat,tema:t}) {
   const horario = horarioRaw || [];
-  const [form,setForm]=useState({dia:"Lunes",horaInicio:"07:15",horaFin:"07:55",materiaId:"",aula:""});
-  const [showAdd,setShowAdd]=useState(false);
+  const vacio   = {dia:"Lunes",horaInicio:"07:15",horaFin:"07:55",materiaId:"",aula:""};
+  const todayN  = DIAS[new Date().getDay()-1]||null;
+  const [form,setForm]       = useState(vacio);
+  const [editId,setEditId]   = useState(null);
+  const [showAdd,setShowAdd] = useState(false);
+  const [diaSel,setDiaSel]   = useState(todayN||"Lunes");
+  const [ahora,setAhora]     = useState(()=>new Date());
+  useEffect(()=>{ const i=setInterval(()=>setAhora(new Date()),60000); return ()=>clearInterval(i); },[]);
+  const nowMin = ahora.getHours()*60+ahora.getMinutes();
+  const toMin  = h => { const [a,b]=(h||"0:0").split(":").map(Number); return a*60+(b||0); };
 
-  const add=()=>{
+  const guardar = () => {
     { const f = faltaMsg([!form.materiaId&&"materia", !form.horaInicio&&"hora de inicio", !form.horaFin&&"hora de fin"].filter(Boolean)); if (f) { avisar(f); return; } }
-    upd("horario",[...horario,{id:uid(),...form}]);
-    setShowAdd(false);
+    if (toMin(form.horaFin) <= toMin(form.horaInicio)) { avisar("La hora de fin tiene que ser posterior a la de inicio"); return; }
+    if (editId) upd("horario", horario.map(h=>h.id===editId?{...h,...form}:h));
+    else        upd("horario", [...horario,{id:uid(),...form}]);
+    setDiaSel(form.dia); setShowAdd(false); setEditId(null);
   };
+  const abrirNuevo = () => { setEditId(null); setForm({...vacio,dia:diaSel}); setShowAdd(true); window.scrollTo({top:0,behavior:"smooth"}); };
+  const abrirEdit  = b => { setEditId(b.id); setForm({dia:b.dia,horaInicio:b.horaInicio,horaFin:b.horaFin,materiaId:b.materiaId,aula:b.aula||""}); setShowAdd(true); window.scrollTo({top:0,behavior:"smooth"}); };
+  const borrar     = b => upd("horario", horario.filter(h=>h.id!==b.id));
+  const bloques    = dia => [...horario.filter(h=>h.dia===dia)].sort((a,b)=>(a.horaInicio||"").localeCompare(b.horaInicio||""));
+  const enCurso    = (b,dia) => dia===todayN && toMin(b.horaInicio)<=nowMin && nowMin<toMin(b.horaFin);
 
-  const todayN = DIAS[new Date().getDay()-1]||null;
-
-  // Agrupar bloques por día, ordenados por hora inicio
-  const bloquesPorDia = (dia) =>
-    [...horario.filter(h=>h.dia===dia)].sort((a,b)=>a.horaInicio?.localeCompare(b.horaInicio));
+  const acciones = (b,sz=30) => (
+    <div style={{display:"flex",gap:2,flexShrink:0}}>
+      <button className="icon-btn" aria-label="Editar bloque" title="Editar" style={{width:sz,height:sz}} onClick={()=>abrirEdit(b)}><Icon name="edit" size={14}/></button>
+      <button className="icon-btn" aria-label="Eliminar bloque" title="Eliminar" style={{width:sz,height:sz,color:"var(--danger-fg)"}} onClick={()=>borrar(b)}><Icon name="trash" size={14}/></button>
+    </div>
+  );
+  const bloqueFila = (b,dia) => (
+    <div key={b.id} className="hoy-row" style={{"--mc":colMat(b.materiaId)}}>
+      <div style={{textAlign:"center",minWidth:46,fontFamily:"'DM Mono',monospace",fontSize:11,color:t.text3,lineHeight:1.35}}>
+        <b style={{display:"block",fontSize:14,color:t.text}}>{b.horaInicio}</b>{b.horaFin}
+      </div>
+      <div style={{flex:1,minWidth:0}}>
+        <div style={{fontWeight:700,fontSize:14,color:t.text}}>{nomMat(b.materiaId)}</div>
+        {b.aula&&<div style={{fontSize:12,color:t.text3,marginTop:1}}>Aula {b.aula}</div>}
+      </div>
+      {enCurso(b,dia)&&<span className="badge" style={{background:"var(--accent)",color:"#fff"}}>En curso</span>}
+      {acciones(b)}
+    </div>
+  );
+  const bloqueCompacto = (b,dia) => (
+    <div key={b.id} className="hoy-row" style={{"--mc":colMat(b.materiaId),flexDirection:"column",alignItems:"stretch",gap:3,padding:"9px 8px 9px 14px"}}>
+      <div style={{display:"flex",alignItems:"flex-start",gap:4}}>
+        <div style={{flex:1,minWidth:0,fontWeight:700,fontSize:13,color:t.text,lineHeight:1.25}}>{nomMat(b.materiaId)}</div>
+        {acciones(b,26)}
+      </div>
+      <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}>
+        <span style={{fontFamily:"'DM Mono',monospace",fontSize:11.5,color:t.text3}}>{b.horaInicio} – {b.horaFin}</span>
+        {b.aula&&<span style={{fontSize:11,color:t.text4}}>· Aula {b.aula}</span>}
+        {enCurso(b,dia)&&<span className="badge" style={{background:"var(--accent)",color:"#fff"}}>En curso</span>}
+      </div>
+    </div>
+  );
 
   return (
     <div>
-      <div className="sec-title"><span className="sec-ic"><Icon name="clock" size={19}/></span>Horario Semanal</div>
-      <div className="sec-sub">Agregá bloques con hora de inicio y fin personalizados.</div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="clock" size={19}/></span>Horario semanal</div>
+      <div className="sec-sub">Tus clases de la semana, con hora de inicio y fin personalizadas.</div>
 
-      <div style={{display:"flex",gap:8,marginBottom:12}}>
-        <button className="btn btn-primary" onClick={()=>setShowAdd(s=>!s)}>+ Bloque</button>
-        <button className="btn btn-ghost" onClick={()=>window.print()}>🖨️ Imprimir</button>
+      <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap"}}>
+        <button className="btn btn-primary" onClick={abrirNuevo}><span className="seg-ic"><Icon name="plus" size={15}/></span>Agregar bloque</button>
+        <button className="btn btn-ghost hm" onClick={()=>window.print()}><span className="seg-ic"><Icon name="file" size={15}/></span>Imprimir</button>
       </div>
 
       {showAdd&&(
         <div className="card" style={{marginBottom:12}}>
-          <div style={{fontWeight:600,fontSize:13,marginBottom:10,color:t.text}}>Nuevo bloque</div>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+          <div style={{fontWeight:700,fontSize:14,marginBottom:10,color:t.text}}>{editId?"Editar bloque":"Nuevo bloque"}</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
             <div><div className="lbl">Día</div>
               <select className="inp" value={form.dia} onChange={e=>setForm(f=>({...f,dia:e.target.value}))}>
                 {DIAS.map(d=><option key={d}>{d}</option>)}
@@ -3359,64 +3529,56 @@ function Horario({materias,horario:horarioRaw,upd,colMat,nomMat,tema:t}) {
             <div><div className="lbl">Hora fin</div>
               <input type="time" className="inp" value={form.horaFin} onChange={e=>setForm(f=>({...f,horaFin:e.target.value}))}/>
             </div>
-            <div><div className="lbl">Aula (opt.)</div>
+            <div style={{gridColumn:"1 / -1"}}><div className="lbl">Aula (opcional)</div>
               <input className="inp" value={form.aula} onChange={e=>setForm(f=>({...f,aula:e.target.value}))} placeholder="Ej: A1"/>
             </div>
           </div>
-          <div style={{display:"flex",gap:8,marginTop:10}}>
-            <button className="btn btn-primary" onClick={add}>Agregar</button>
-            <button className="btn btn-ghost" onClick={()=>setShowAdd(false)}>Cancelar</button>
+          <div style={{display:"flex",gap:8,marginTop:12}}>
+            <button className="btn btn-primary" onClick={guardar}>{editId?"Guardar cambios":"Agregar"}</button>
+            <button className="btn btn-ghost" onClick={()=>{setShowAdd(false);setEditId(null);}}>Cancelar</button>
           </div>
         </div>
       )}
 
-      {/* Vista por día */}
-      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(160px,1fr))",gap:10}}>
+      {/* Celular: pestañas por día */}
+      <div className="only-mob">
+        <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:6,marginBottom:12}}>
+          {DIAS.map(d=>{
+            const sel=d===diaSel, n=bloques(d).length;
+            return (
+              <button key={d} onClick={()=>setDiaSel(d)} aria-label={d} style={{
+                border:sel?"2px solid var(--accent)":`1px solid ${t.border}`,background:sel?t.activeNav:t.card,
+                borderRadius:12,padding:"8px 0 7px",cursor:"pointer",fontFamily:"inherit",
+                color:sel?"var(--accent)":t.text2,fontWeight:sel?800:600,fontSize:13,position:"relative"}}>
+                {d.substring(0,3)}
+                <div style={{fontSize:10,fontWeight:600,color:sel?"var(--accent)":t.text4,marginTop:1}}>{d===todayN?"hoy":`${n} cl.`}</div>
+              </button>
+            );
+          })}
+        </div>
+        {bloques(diaSel).length===0
+          ? <div className="card" style={{textAlign:"center",padding:"22px 14px",color:t.text3,fontSize:13}}>Sin clases el {diaSel.toLowerCase()}.</div>
+          : <div className="ag-list">{bloques(diaSel).map(b=>bloqueFila(b,diaSel))}</div>}
+      </div>
+
+      {/* PC: semana completa */}
+      <div className="only-desk" style={{display:"grid",gridTemplateColumns:"repeat(5,minmax(0,1fr))",gap:12,alignItems:"start"}}>
         {DIAS.map(dia=>{
-          const bloques=bloquesPorDia(dia);
-          const esHoy=dia===todayN;
+          const esHoy=dia===todayN, bl=bloques(dia);
           return (
-            <div key={dia} className="card" style={{
-              border:esHoy?`2px solid var(--accent)`:`1.5px solid ${t.border}`,
-              padding:12,
-            }}>
-              <div style={{fontWeight:700,fontSize:12,color:esHoy?"var(--accent)":t.text,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                {dia}
-                {esHoy&&<span style={{fontSize:9,background:"var(--accent)",color:"#fff",padding:"1px 6px",borderRadius:99}}>HOY</span>}
+            <div key={dia}>
+              <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"2px 4px 8px",
+                fontWeight:800,fontSize:12,letterSpacing:".05em",textTransform:"uppercase",color:esHoy?"var(--accent)":t.text3}}>
+                {dia}{esHoy&&<span className="badge" style={{background:"var(--accent)",color:"#fff"}}>Hoy</span>}
               </div>
-              {bloques.length===0&&(
-                <div style={{fontSize:11,color:t.text4,textAlign:"center",padding:"10px 0"}}>Sin clases</div>
-              )}
-              {bloques.map(b=>(
-                <div key={b.id} style={{
-                  background:colMat(b.materiaId)+"22",
-                  border:`1.5px solid ${colMat(b.materiaId)}55`,
-                  borderRadius:8,padding:"6px 8px",marginBottom:6,position:"relative",
-                }}>
-                  <div style={{fontSize:10,fontWeight:700,color:t.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nomMat(b.materiaId)}</div>
-                  <div style={{fontSize:9,color:t.text3,fontFamily:"'DM Mono',monospace",marginTop:2}}>
-                    {b.horaInicio} – {b.horaFin}
-                  </div>
-                  {b.aula&&<div style={{fontSize:9,color:t.text4}}>Aula {b.aula}</div>}
-                  <button onClick={()=>upd("horario",horario.filter(h=>h.id!==b.id))}
-                    style={{position:"absolute",top:3,right:4,background:"none",border:"none",fontSize:11,color:t.text4,cursor:"pointer",padding:"1px 3px"}}>×</button>
-                </div>
-              ))}
+              <div className="ag-list" style={{gap:8}}>
+                {bl.length===0&&<div style={{fontSize:12,color:t.text4,textAlign:"center",padding:"16px 0",border:`1px dashed ${t.border}`,borderRadius:12}}>Sin clases</div>}
+                {bl.map(b=>bloqueCompacto(b,dia))}
+              </div>
             </div>
           );
         })}
       </div>
-
-      {/* Leyenda */}
-      {horario.length>0&&(
-        <div className="card" style={{marginTop:10,display:"flex",flexWrap:"wrap",gap:8}}>
-          {(materias||[]).filter(m=>horario.some(h=>h.materiaId===m.id)).map(m=>(
-            <div key={m.id} style={{display:"flex",alignItems:"center",gap:4,fontSize:11,color:t.text2}}>
-              <div style={{width:9,height:9,borderRadius:2,background:m.color}}/>{m.nombre}
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -3859,9 +4021,7 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
     const pend  = calsFiltradas.filter(c => c.valor === "PENDIENTE").length;
 
     const ps = (materias||[]).map(m => promedioMat(m.id, anual?null:tri)).filter(v=>v!==null);
-    const pg = anual
-      ? (ps.length ? ps.reduce((a,b)=>a+b,0)/ps.length : null)
-      : (ps.length ? Math.ceil(ps.reduce((a,b)=>a+b,0)/ps.length*2)/2 : null);
+    const pg = ps.length ? ps.reduce((a,b)=>a+b,0)/ps.length : null;
 
     const kpi = (label, value, color) => `<div class="kpi"><div class="kpi-l">${label}</div><div class="kpi-v" style="color:${color}">${value}</div></div>`;
 
@@ -4047,9 +4207,7 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
           {(()=>{
             const ps=(materias||[]).map(m=>promedioMat(m.id,tipo==="anual"?null:tri)).filter(v=>v!==null);
             const pg=ps.length
-              ? tipo==="anual"
-                ? ps.reduce((a,b)=>a+b,0)/ps.length
-                : Math.ceil(ps.reduce((a,b)=>a+b,0)/ps.length*2)/2
+              ? ps.reduce((a,b)=>a+b,0)/ps.length
               : null;
             return pg?(
               <div style={{marginTop:10,padding:"10px 14px",background:"var(--info-bg)",border:"1.5px solid var(--info-bd)",borderRadius:10,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
