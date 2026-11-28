@@ -189,6 +189,11 @@ const SEM_DARK = `
 
 // ── Íconos (SVG de línea, sin dependencias) ───────────────────────────────────
 const ICONS = {
+  chevL:     '<path d="M15 18l-6-6 6-6"/>',
+  chevR:     '<path d="M9 18l6-6-6-6"/>',
+  plus:      '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  check:     '<path d="M20 6 9 17l-5-5"/>',
+  x:         '<path d="M18 6 6 18"/><path d="M6 6l12 12"/>',
   link:      '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   edit:      '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   trash:     '<path d="M3 6h18"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
@@ -352,6 +357,23 @@ tr:hover td{background:${t.rowHover};}
 .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;}
 .only-mob{display:none;}
 .gcals>*{min-width:0;}
+.ag-grp{display:flex;align-items:center;gap:8px;margin:18px 2px 8px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.07em;color:${t.text3};}
+.ag-grp:first-child{margin-top:4px;}
+.ag-grp i{font-style:normal;font-size:11px;background:${t.hover};color:${t.text4};padding:1px 8px;border-radius:99px;letter-spacing:0;}
+.ag-list{display:flex;flex-direction:column;gap:10px;}
+.ag-card{position:relative;overflow:hidden;background:${t.card};border:1px solid ${t.border};border-radius:16px;padding:13px 14px 11px 18px;transition:box-shadow .15s,transform .15s;}
+.ag-card:hover{box-shadow:0 6px 18px rgba(15,23,42,.08);}
+.ag-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--mc);}
+.ag-top{display:flex;gap:12px;align-items:flex-start;cursor:pointer;}
+.ag-title{font-weight:700;font-size:15px;color:${t.text};line-height:1.3;margin-top:5px;word-break:break-word;}
+.ag-det{font-size:12.5px;color:${t.text3};margin-top:3px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+.ag-date{flex-shrink:0;text-align:center;border-radius:12px;padding:6px 11px;min-width:74px;}
+.ag-date b{display:block;font-size:13px;font-weight:800;line-height:1.2;}
+.ag-date span{display:block;font-size:10.5px;opacity:.8;margin-top:1px;white-space:nowrap;}
+.ag-bot{display:flex;align-items:center;gap:8px;margin-top:11px;padding-top:10px;border-top:1px dashed ${t.border};flex-wrap:wrap;}
+.est-chip{border:1px solid ${t.border};background:transparent;color:${t.text3};border-radius:99px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:5px;min-height:30px;}
+.ag-act{margin-left:auto;display:flex;gap:2px;align-items:center;}
+.seg-ic{display:inline-flex;vertical-align:-3px;margin-right:6px;}
 @media (max-width:760px){.only-mob{display:block;}}
 .mat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;}
 .mat-card{position:relative;overflow:hidden;cursor:pointer;padding:14px 14px 13px 18px;transition:transform .15s,box-shadow .15s;}
@@ -2427,11 +2449,13 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
   };
 
   // Calendario
-  const mesDate  = new Date(mes+"-01");
-  const diasMes  = new Date(mesDate.getFullYear(),mesDate.getMonth()+1,0).getDate();
+  const [anioM, mesM] = mes.split("-").map(Number);
+  const mesDate  = new Date(anioM, mesM-1, 1);
+  const diasMes  = new Date(anioM, mesM, 0).getDate();
   // FIX: primer día correcto para Argentina
   const primerDia = diaSemana(mes+"-01");
-  const navMes = n => { const d=new Date(mes+"-01"); d.setMonth(d.getMonth()+n); setMes(d.toISOString().substring(0,7)); };
+  const navMes = n => { const d=new Date(anioM, mesM-1+n, 1); setMes(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`); };
+  const [diaSel, setDiaSel] = useState(()=>today());
 
   return (
     <div>
@@ -2479,7 +2503,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
             <div className="modal" style={{maxWidth:380}}
               onClick={e=>e.stopPropagation()}>
               <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
-                <div style={{fontWeight:700,fontSize:15,color:t.text}}>📝 Cargar nota</div>
+                <div style={{fontWeight:700,fontSize:15,color:t.text}}>Cargar nota</div>
                 <button onClick={()=>setCargarNota(null)} style={{background:"none",border:"none",fontSize:18,color:t.text4,cursor:"pointer"}}>✕</button>
               </div>
               <div style={{background:t.hover,borderRadius:10,padding:"10px 14px",marginBottom:14}}>
@@ -2575,12 +2599,12 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                 if(links.length===0) return null;
                 return (
                   <div style={{marginTop:12}}>
-                    <div style={{fontSize:11,fontWeight:600,color:t.text3,marginBottom:6,textTransform:"uppercase",letterSpacing:".05em"}}>🔗 Links</div>
+                    <div style={{fontSize:11,fontWeight:600,color:t.text3,marginBottom:6,textTransform:"uppercase",letterSpacing:".05em"}}>Links</div>
                     <div style={{display:"flex",flexDirection:"column",gap:6}}>
                       {links.map((l,i)=>(
                         <a key={i} href={l.url} target="_blank" rel="noopener noreferrer"
                           style={{display:"flex",alignItems:"center",gap:8,background:t.hover,borderRadius:8,padding:"8px 12px",textDecoration:"none"}}>
-                          <span style={{fontSize:16}}>🔗</span>
+                          <span style={{display:"inline-flex",color:"var(--accent)"}}><Icon name="link" size={16}/></span>
                           <div style={{flex:1,minWidth:0}}>
                             <div style={{fontWeight:600,fontSize:12,color:"var(--accent)"}}>{l.nombre||"Link"}</div>
                             <div style={{fontSize:10,color:"#94A3B8",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.url}</div>
@@ -2594,8 +2618,8 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
               })()}
               {/* Acciones */}
               <div style={{display:"flex",gap:8,marginTop:16}}>
-                <button className="btn btn-ghost" style={{flex:1}} onClick={()=>{setInfoItem(null);openEdit(a);}}>✏️ Editar</button>
-                <button className="btn btn-danger" style={{flex:1}} onClick={()=>{setInfoItem(null);del(a.id);}}>🗑 Eliminar</button>
+                <button className="btn btn-ghost" style={{flex:1}} onClick={()=>{setInfoItem(null);openEdit(a);}}><Icon name="edit" size={14}/> Editar</button>
+                <button className="btn btn-danger" style={{flex:1}} onClick={()=>{setInfoItem(null);del(a.id);}}><Icon name="trash" size={14}/> Eliminar</button>
               </div>
             </div>
           </div>
@@ -2605,9 +2629,9 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
       {/* Modal cargar nota — manejado en Agenda */}
 
       <div style={{display:"flex",gap:8,marginBottom:16,flexWrap:"wrap",alignItems:"center"}}>
-        <button className={`btn ${vista==="lista"?"btn-primary":"btn-ghost"}`} onClick={()=>setVista("lista")}>Lista</button>
-        <button className={`btn ${vista==="calendario"?"btn-primary":"btn-ghost"}`} onClick={()=>setVista("calendario")}>Calendario</button>
-        <button className="btn btn-primary" style={{marginLeft:"auto"}} onClick={openAdd}>+ Agregar</button>
+        <button className={`btn ${vista==="lista"?"btn-primary":"btn-ghost"}`} onClick={()=>setVista("lista")}><span className="seg-ic"><Icon name="list" size={15}/></span>Lista</button>
+        <button className={`btn ${vista==="calendario"?"btn-primary":"btn-ghost"}`} onClick={()=>setVista("calendario")}><span className="seg-ic"><Icon name="calendar" size={15}/></span>Calendario</button>
+        <button className="btn btn-primary" style={{marginLeft:"auto"}} onClick={openAdd}><span className="seg-ic"><Icon name="plus" size={15}/></span>Agregar</button>
       </div>
 
       {showAdd&&(
@@ -2616,7 +2640,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
           <div className="modal" style={{maxWidth:480}}
             onClick={e=>e.stopPropagation()}>
             <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
-              <div style={{fontWeight:700,fontSize:15,color:t.text}}>{editId?"✏️ Editar":"➕ Nueva"} tarea / evaluación</div>
+              <div style={{fontWeight:700,fontSize:15,color:t.text}}>{editId?"Editar":"Nueva"} tarea / evaluación</div>
               <button onClick={()=>{setShowAdd(false);setEditId(null);}} style={{background:"none",border:"none",fontSize:18,color:t.text4,cursor:"pointer"}}>✕</button>
             </div>
             <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
@@ -2655,7 +2679,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
               </div>
               <div style={{gridColumn:"1/-1"}}>
                 <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
-                  <div className="lbl" style={{marginBottom:0}}>🔗 Links (opcional)</div>
+                  <div className="lbl" style={{marginBottom:0}}>Links (opcional)</div>
                   <button type="button" className="btn btn-ghost" style={{fontSize:11,padding:"3px 10px"}}
                     onClick={()=>setForm(f=>({...f,links:[...(f.links||[]),{nombre:"",url:""}]}))}>
                     + Agregar link
@@ -2679,7 +2703,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
               </div>
             </div>
             {(form.tipo==="Evaluación"||form.tipo==="TP")&&!editId&&(
-              <div className="info-box" style={{marginTop:10}}>ℹ️ Se creará automáticamente como <strong>PENDIENTE</strong> en Calificaciones.</div>
+              <div className="info-box" style={{marginTop:10}}>Se creará automáticamente como <strong>PENDIENTE</strong> en Calificaciones.</div>
             )}
             <div style={{display:"flex",gap:8,marginTop:14}}>
               <button className="btn btn-primary" style={{flex:1}} onClick={saveItem}>{editId?"Guardar cambios":"Agregar"}</button>
@@ -2691,74 +2715,87 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
 
       {vista==="lista"&&(
         <div>
-          <div className="card" style={{marginBottom:10}}>
-            <div className="tscroll">
-              <table>
-                <thead><tr>
-                  <th>Fecha</th><th className="hm">Materia</th><th>Tipo</th>
-                  <th>Título / Detalle</th><th>Estado</th><th></th>
-                </tr></thead>
-                <tbody>
-                  {activos.length===0&&<tr><td colSpan={6} style={{textAlign:"center",color:t.text4,padding:18}}>Sin items activos 🎉</td></tr>}
-                  {activos.map(a=>{
-                    const tc=a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:a.tipo==="TP"?{bg:"var(--warn-bg)",c:"var(--warn-fg)"}:{bg:"var(--ok-bg)",c:"var(--ok-fg)"};
-                    const hoyStr = today();
-                    const manStr = manana();
-                    const esHoy  = a.fecha === hoyStr;
-                    const esMana = a.fecha === manStr;
-                    const urg = esHoy || esMana;
-                    // Opciones de estado según tipo
-                    const opEstado = a.tipo==="Tarea"
-                      ? ["Pendiente","Completado"]
-                      : ["Pendiente","Entregado","Evaluado"];
-                    return (
-                      <tr key={a.id}>
-                        <td style={{fontFamily:"'DM Mono',monospace",fontSize:11,whiteSpace:"nowrap",color:urg?"var(--danger-fg)":t.text2,fontWeight:urg?700:400}}>
-                          {fmtFull(a.fecha)}
-                          {esHoy&&<span style={{display:"block",fontSize:9,color:"var(--danger-fg)"}}>¡Hoy!</span>}
-                          {esMana&&<span style={{display:"block",fontSize:9,color:"var(--danger-fg)"}}>¡Mañana!</span>}
-                        </td>
-                        <td className="hm">
-                          <span style={{display:"flex",alignItems:"center",gap:5}}>
-                            <div style={{width:6,height:6,borderRadius:"50%",background:colMat(a.materiaId),flexShrink:0}}/>
-                            <span style={{whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:75,color:t.text2}}>{nomMat(a.materiaId)}</span>
-                          </span>
-                        </td>
-                        <td><span className="badge" style={{background:tc.bg,color:tc.c}}>{a.tipo}</span></td>
-                        <td>
-                          <div style={{display:"flex",alignItems:"center",gap:5,marginBottom:2}}>
-                            <div style={{width:6,height:6,borderRadius:"50%",background:colMat(a.materiaId),flexShrink:0}}/>
-                            <span style={{fontSize:10,color:t.text3,fontWeight:600}}>{nomMat(a.materiaId)}</span>
-                            {(a.links?.length>0||a.link)&&<span style={{fontSize:9,color:"var(--accent)",background:"var(--info-bg)",padding:"1px 5px",borderRadius:99,fontWeight:600}}>🔗</span>}
+          {(()=>{
+            const diff = a => Math.round((new Date(a.fecha+"T00:00") - new Date(today()+"T00:00")) / 864e5);
+            const pend7 = activos.filter(a => a.tipo==="Evaluación" && diff(a)>=0 && diff(a)<=7).length;
+            const atras = activos.filter(a => diff(a)<0).length;
+            const grupos = [
+              {k:"atr", label:"Atrasadas",     items:activos.filter(a=>diff(a)<0)},
+              {k:"hoy", label:"Hoy",           items:activos.filter(a=>diff(a)===0)},
+              {k:"man", label:"Mañana",        items:activos.filter(a=>diff(a)===1)},
+              {k:"sem", label:"Esta semana",   items:activos.filter(a=>diff(a)>=2&&diff(a)<=7)},
+              {k:"mas", label:"Más adelante",  items:activos.filter(a=>diff(a)>7)},
+            ].filter(g=>g.items.length>0);
+            const chipS = (bg,fg)=>({background:bg,color:fg,borderRadius:99,padding:"4px 11px",fontSize:12,fontWeight:700,whiteSpace:"nowrap"});
+            return (
+              <div>
+                <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:6}}>
+                  <span style={chipS(t.hover,t.text)}>{activos.length} {activos.length===1?"pendiente":"pendientes"}</span>
+                  {pend7>0&&<span style={chipS("var(--danger-bg)","var(--danger-fg)")}>{pend7} {pend7===1?"evaluación":"evaluaciones"} esta semana</span>}
+                  {atras>0&&<span style={chipS("var(--warn-bg)","var(--warn-fg)")}>{atras} {atras===1?"atrasada":"atrasadas"}</span>}
+                </div>
+                {activos.length===0&&(
+                  <div className="card" style={{textAlign:"center",padding:"34px 16px",color:t.text3}}>
+                    <div style={{display:"inline-grid",placeItems:"center",width:48,height:48,borderRadius:14,background:"var(--ok-bg)",color:"var(--ok-fg)",marginBottom:10}}><Icon name="check" size={24}/></div>
+                    <div style={{fontWeight:700,color:t.text,fontSize:15}}>Todo al día</div>
+                    <div style={{fontSize:12.5,marginTop:3}}>No tenés tareas ni evaluaciones pendientes.</div>
+                  </div>
+                )}
+                {grupos.map(g=>(
+                  <div key={g.k}>
+                    <div className="ag-grp" style={g.k==="atr"?{color:"var(--danger-fg)"}:undefined}>{g.label}<i>{g.items.length}</i></div>
+                    <div className="ag-list">
+                      {g.items.map(a=>{
+                        const d = diff(a);
+                        const tc = a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:a.tipo==="TP"?{bg:"var(--warn-bg)",c:"var(--warn-fg)"}:{bg:"var(--ok-bg)",c:"var(--ok-fg)"};
+                        const dc = d<=1 ? {bg:"var(--danger-bg)",c:"var(--danger-fg)"} : d<=3 ? {bg:"var(--warn-bg)",c:"var(--warn-fg)"} : {bg:t.hover,c:t.text2};
+                        const rel = d<0 ? `Hace ${-d} ${-d===1?"día":"días"}` : d===0 ? "Hoy" : d===1 ? "Mañana" : `En ${d} días`;
+                        const opEstado = a.tipo==="Tarea" ? ["Pendiente","Completado"] : ["Pendiente","Entregado","Evaluado"];
+                        const nLinks = a.links?.length || (a.link?1:0);
+                        const puedeNota = (a.tipo==="Evaluación"||a.tipo==="TP")&&a.estado==="Pendiente"&&calificaciones.some(c=>c.agendaId===a.id);
+                        return (
+                          <div key={a.id} className="ag-card" style={{"--mc":colMat(a.materiaId)}}>
+                            <div className="ag-top" onClick={()=>setInfoItem(a)}>
+                              <div style={{flex:1,minWidth:0}}>
+                                <div style={{display:"flex",alignItems:"center",gap:7,flexWrap:"wrap"}}>
+                                  <span className="badge" style={{background:tc.bg,color:tc.c}}>{a.tipo}{a.tipo==="Evaluación"&&a.tipoEval?` · ${a.tipoEval}`:""}</span>
+                                  <span style={{fontSize:12,color:t.text3,fontWeight:600}}>{nomMat(a.materiaId)}</span>
+                                  {nLinks>0&&<span style={{display:"inline-flex",alignItems:"center",gap:3,fontSize:11,color:"var(--accent)",fontWeight:600}}><Icon name="link" size={12}/>{nLinks}</span>}
+                                </div>
+                                <div className="ag-title">{a.titulo}</div>
+                                {a.detalle&&<div className="ag-det">{String(a.detalle).replace(/[*_#`>]/g,"")}</div>}
+                              </div>
+                              <div className="ag-date" style={{background:dc.bg,color:dc.c}}>
+                                <b>{rel}</b>
+                                <span>{fmtFull(a.fecha)}</span>
+                              </div>
+                            </div>
+                            <div className="ag-bot">
+                              {opEstado.map(op=>{
+                                const on = a.estado===op;
+                                const col = op==="Pendiente" ? {bg:"var(--warn-bg)",c:"var(--warn-fg)",bd:"var(--warn-bd)"} : {bg:"var(--ok-bg)",c:"var(--ok-fg)",bd:"var(--ok-bd)"};
+                                return <button key={op} className="est-chip" onClick={()=>updE(a.id,op)}
+                                  style={on?{background:col.bg,color:col.c,borderColor:col.bd}:undefined}>{on&&<Icon name="check" size={12}/>}{op}</button>;
+                              })}
+                              <div className="ag-act">
+                                {puedeNota&&(
+                                  <button className="btn" style={{padding:"5px 11px",fontSize:12,background:"var(--ok-bg)",color:"var(--ok-fg)",border:"1.5px solid var(--ok-bd)",whiteSpace:"nowrap",marginRight:4}}
+                                    onClick={()=>setCargarNota({agendaId:a.id,materiaId:a.materiaId,titulo:a.titulo,fecha:a.fecha,tipoEval:a.tipoEval})}>Cargar nota</button>
+                                )}
+                                <button className="icon-btn" aria-label="Ver detalle" title="Ver detalle" style={{width:32,height:32}} onClick={()=>setInfoItem(a)}><Icon name="info" size={15}/></button>
+                                <button className="icon-btn" aria-label="Editar" title="Editar" style={{width:32,height:32}} onClick={()=>openEdit(a)}><Icon name="edit" size={15}/></button>
+                                <button className="icon-btn" aria-label="Eliminar" title="Eliminar" style={{width:32,height:32,color:"var(--danger-fg)"}} onClick={()=>del(a.id)}><Icon name="trash" size={15}/></button>
+                              </div>
+                            </div>
                           </div>
-                          <div style={{color:t.text2,fontWeight:500,fontSize:12}}>{a.titulo}</div>
-                          {a.detalle&&<div style={{fontSize:11,color:t.text3,marginTop:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:180}}>{a.detalle}</div>}
-                        </td>
-                        <td>
-                          <select className="inp" style={{padding:"3px 5px",fontSize:11,width:100}} value={a.estado} onChange={e=>updE(a.id,e.target.value)}>
-                            {opEstado.map(op=><option key={op}>{op}</option>)}
-                          </select>
-                        </td>
-                        <td>
-                          <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
-                            {(a.tipo==="Evaluación"||a.tipo==="TP")&&a.estado==="Pendiente"&&calificaciones.some(c=>c.agendaId===a.id)&&(
-                              <button className="btn" style={{padding:"3px 7px",fontSize:10,background:"var(--ok-bg)",color:"var(--ok-fg)",border:"1.5px solid var(--ok-bd)",whiteSpace:"nowrap"}}
-                                onClick={()=>setCargarNota({agendaId:a.id,materiaId:a.materiaId,titulo:a.titulo,fecha:a.fecha,tipoEval:a.tipoEval})}>
-                                📝 Nota
-                              </button>
-                            )}
-                            <button className="btn btn-ghost" style={{padding:"3px 6px",fontSize:11}} onClick={()=>setInfoItem(a)}>ℹ️</button>
-                            <button className="btn btn-ghost" style={{padding:"3px 6px",fontSize:11}} onClick={()=>openEdit(a)}>✏️</button>
-                            <button className="btn btn-danger" style={{padding:"3px 6px",fontSize:11}} onClick={()=>del(a.id)}>🗑</button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Archivados */}
           {archivados.length>0&&(
@@ -2766,7 +2803,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
               <button style={{width:"100%",background:"none",border:"none",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"space-between",padding:0}}
                 onClick={()=>setShowArchivados(s=>!s)}>
                 <div style={{display:"flex",alignItems:"center",gap:8}}>
-                  <span style={{fontSize:14}}>📦</span>
+                  <span style={{display:"inline-flex",color:t.text3}}><Icon name="folder" size={15}/></span>
                   <span style={{fontWeight:600,fontSize:13,color:t.text3}}>Archivados</span>
                   <span style={{fontSize:11,background:t.hover,color:t.text4,padding:"2px 8px",borderRadius:99,fontWeight:600}}>{archivados.length}</span>
                 </div>
@@ -2793,7 +2830,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                                 <div style={{color:t.text3,fontSize:12}}>{a.titulo}</div>
                               </td>
                               <td><span style={{fontSize:11,color:t.text4,background:t.hover,padding:"2px 8px",borderRadius:99}}>{a.estado}</span></td>
-                              <td><button className="btn btn-danger" style={{padding:"3px 6px",fontSize:11}} onClick={()=>del(a.id)}>🗑</button></td>
+                              <td><button className="btn btn-danger" style={{padding:"3px 6px",fontSize:11}} onClick={()=>del(a.id)} aria-label="Eliminar"><Icon name="trash" size={13}/></button></td>
                             </tr>
                           );
                         })}
@@ -2808,45 +2845,81 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
       )}
 
       {vista==="calendario"&&(
-        <div className="card">
-          <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
-            <button className="btn btn-ghost" style={{padding:"4px 9px"}} onClick={()=>navMes(-1)}>←</button>
-            <span style={{flex:1,textAlign:"center",fontWeight:700,fontSize:13,textTransform:"capitalize",color:t.text}}>
-              {mesDate.toLocaleDateString("es-AR",{month:"long",year:"numeric"})}
-            </span>
-            <button className="btn btn-ghost" style={{padding:"4px 9px"}} onClick={()=>navMes(1)}>→</button>
+        <div>
+          <div className="card" style={{padding:"14px 12px"}}>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
+              <button className="icon-btn" aria-label="Mes anterior" onClick={()=>navMes(-1)}><Icon name="chevL" size={18}/></button>
+              <span style={{flex:1,textAlign:"center",fontWeight:800,fontSize:15,color:t.text}}>
+                {(m=>m.charAt(0).toUpperCase()+m.slice(1))(mesDate.toLocaleDateString("es-AR",{month:"long",year:"numeric"}))}
+              </span>
+              <button className="btn btn-ghost" style={{padding:"4px 10px",fontSize:12,minHeight:32}} onClick={()=>{setMes(today().substring(0,7));setDiaSel(today());}}>Hoy</button>
+              <button className="icon-btn" aria-label="Mes siguiente" onClick={()=>navMes(1)}><Icon name="chevR" size={18}/></button>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(7,minmax(0,1fr))",gap:4}}>
+              {["Lun","Mar","Mié","Jue","Vie","Sáb","Dom"].map(d=>(
+                <div key={d} style={{textAlign:"center",fontSize:10,fontWeight:700,color:t.text4,padding:"3px 0",textTransform:"uppercase",letterSpacing:".04em"}}>{d}</div>
+              ))}
+              {Array(primerDia).fill(null).map((_,i)=><div key={"e"+i}/>)}
+              {Array(diasMes).fill(null).map((_,i)=>{
+                const dia=i+1;
+                const fs=`${mes}-${String(dia).padStart(2,"0")}`;
+                const evs=agenda.filter(a=>a.fecha===fs);
+                const esp=diasEspeciales.find(d=>d.fecha===fs);
+                const isT=fs===today();
+                const isSel=fs===diaSel;
+                const esFinDeSemana = diaSemana(fs)>=5;
+                return (
+                  <button key={dia} onClick={()=>setDiaSel(fs)} aria-label={`Día ${dia}`} style={{
+                    minHeight:54,borderRadius:10,cursor:"pointer",fontFamily:"inherit",textAlign:"left",
+                    background:esp?"var(--warn-bg)":isSel?t.activeNav:esFinDeSemana?t.hover:t.card,
+                    border:isSel?"2px solid var(--accent)":isT?"1.5px solid var(--accent)":`1px solid ${t.border}`,
+                    padding:"4px 4px 3px",opacity:esFinDeSemana&&!isSel?0.7:1,display:"flex",flexDirection:"column",gap:3,minWidth:0,
+                  }}>
+                    <span style={{fontSize:12,fontWeight:isT||isSel?800:500,color:isT||isSel?"var(--accent)":t.text,lineHeight:1}}>{dia}</span>
+                    <div style={{display:"flex",flexWrap:"wrap",gap:3}}>
+                      {evs.slice(0,4).map(ev=>(
+                        <span key={ev.id} style={{width:7,height:7,borderRadius:"50%",background:colMat(ev.materiaId),outline:ev.tipo==="Evaluación"?"2px solid var(--danger-fg)":"none",outlineOffset:0}}/>
+                      ))}
+                    </div>
+                    {evs.length>4&&<span style={{fontSize:9,color:t.text4,lineHeight:1}}>+{evs.length-4}</span>}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{display:"flex",gap:14,marginTop:12,fontSize:11,color:t.text3,flexWrap:"wrap"}}>
+              <span style={{display:"inline-flex",alignItems:"center",gap:5}}><span style={{width:8,height:8,borderRadius:"50%",background:t.text4}}/>Tarea / TP</span>
+              <span style={{display:"inline-flex",alignItems:"center",gap:5}}><span style={{width:8,height:8,borderRadius:"50%",background:t.text4,outline:"2px solid var(--danger-fg)"}}/>Evaluación</span>
+              <span style={{display:"inline-flex",alignItems:"center",gap:5}}><span style={{width:10,height:10,borderRadius:3,background:"var(--warn-bg)",border:"1px solid var(--warn-bd)"}}/>Día especial</span>
+            </div>
           </div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3}}>
-            {["Lun","Mar","Mié","Jue","Vie","Sáb","Dom"].map(d=>(
-              <div key={d} style={{textAlign:"center",fontSize:9,fontWeight:700,color:t.text4,padding:"3px 0"}}>{d}</div>
-            ))}
-            {Array(primerDia).fill(null).map((_,i)=><div key={"e"+i}/>)}
-            {Array(diasMes).fill(null).map((_,i)=>{
-              const dia=i+1;
-              const fs=`${mes}-${String(dia).padStart(2,"0")}`;
-              const evs=agenda.filter(a=>a.fecha===fs);
-              const esp=diasEspeciales.find(d=>d.fecha===fs);
-              const isT=fs===today();
-              // FIX: detectar fin de semana correctamente
-              const dow=diaSemana(fs); // 0=lun,...,5=sab,6=dom
-              const esFinDeSemana = dow>=5;
-              return (
-                <div key={dia} style={{
-                  minHeight:44,borderRadius:7,
-                  background:esp?"var(--warn-bg)":isT?t.activeNav:esFinDeSemana?t.hover:t.card,
-                  border:isT?`1.5px solid var(--accent)`:`1.5px solid ${t.border}`,
-                  padding:2,opacity:esFinDeSemana?0.6:1,
-                }}>
-                  <div style={{fontSize:10,fontWeight:isT?700:400,color:isT?"var(--accent)":esFinDeSemana?t.text4:t.text,marginBottom:1}}>{dia}</div>
-                  {esp&&<div style={{fontSize:8,color:"var(--warn-fg)",background:"var(--warn-bd)",borderRadius:2,padding:"1px 2px",overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>{esp.desc||esp.tipo}</div>}
-                  {evs.slice(0,2).map(ev=>(
-                    <div key={ev.id} style={{fontSize:8,color:"#fff",background:colMat(ev.materiaId),borderRadius:2,padding:"1px 2px",marginBottom:1,overflow:"hidden",whiteSpace:"nowrap",textOverflow:"ellipsis"}}>{ev.titulo.substring(0,9)}</div>
-                  ))}
-                  {evs.length>2&&<div style={{fontSize:8,color:t.text4}}>+{evs.length-2}</div>}
+
+          {(()=>{
+            const evs = agenda.filter(a=>a.fecha===diaSel);
+            const esp = diasEspeciales.find(d=>d.fecha===diaSel);
+            const lbl = new Date(diaSel+"T00:00").toLocaleDateString("es-AR",{weekday:"long",day:"numeric",month:"long"});
+            return (
+              <div style={{marginTop:12}}>
+                <div className="ag-grp">{lbl.charAt(0).toUpperCase()+lbl.slice(1)}<i>{evs.length}</i></div>
+                {esp&&<div className="info-box" style={{marginBottom:8}}>{esp.desc||esp.tipo}</div>}
+                {evs.length===0&&!esp&&<div className="card" style={{textAlign:"center",color:t.text4,padding:"18px 12px",fontSize:13}}>No hay nada agendado este día.</div>}
+                <div className="ag-list">
+                  {evs.map(a=>{
+                    const tc = a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:a.tipo==="TP"?{bg:"var(--warn-bg)",c:"var(--warn-fg)"}:{bg:"var(--ok-bg)",c:"var(--ok-fg)"};
+                    return (
+                      <div key={a.id} className="ag-card" style={{"--mc":colMat(a.materiaId),cursor:"pointer"}} onClick={()=>setInfoItem(a)}>
+                        <div style={{display:"flex",alignItems:"center",gap:7,flexWrap:"wrap"}}>
+                          <span className="badge" style={{background:tc.bg,color:tc.c}}>{a.tipo}</span>
+                          <span style={{fontSize:12,color:t.text3,fontWeight:600}}>{nomMat(a.materiaId)}</span>
+                          <span style={{marginLeft:"auto",fontSize:11,color:t.text3}}>{a.estado}</span>
+                        </div>
+                        <div className="ag-title">{a.titulo}</div>
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })()}
         </div>
       )}
     </div>
@@ -3735,108 +3808,136 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
   };
 
   const generarPDF = () => {
-    const alumno  = config?.alumno || "Estudiante";
-    const escuela = config?.nombre || "";
-    const anio    = config?.anio   || "";
+    const alumno  = esc(config?.alumno || "Estudiante");
+    const escuela = esc(config?.nombre || "");
+    const anio    = esc(config?.anio   || "");
     const fechaGen = new Date().toLocaleDateString("es-AR",{day:"numeric",month:"long",year:"numeric"});
-    const titulo  = tipo === "anual"
-      ? `Informe Anual — ${anio}`
-      : `Informe ${TRI_LBL[tri-1]} — ${anio}`;
+    const anual   = tipo === "anual";
+    const periodo = anual ? "Anual" : TRI_LBL[tri-1];
+    const titulo  = `Informe ${periodo} — ${anio}`;
+    const colN = v => v===null||v===undefined ? "#94A3B8" : v>=7 ? "#047857" : v>=6 ? "#B45309" : "#B91C1C";
+    const bgN  = v => v===null||v===undefined ? "#F1F5F9" : v>=7 ? "#D1FAE5" : v>=6 ? "#FEF3C7" : "#FEE2E2";
+    const pill = (txt, color, bg, big) => `<span style="display:inline-block;min-width:${big?46:32}px;text-align:center;padding:${big?"4px 10px":"2px 8px"};border-radius:99px;font-weight:800;font-size:${big?14:11.5}px;font-family:'DM Mono',Consolas,monospace;background:${bg};color:${color}">${txt}</span>`;
 
-    const filasMaterias = (materias||[]).map(m => {
-      const calsM = calsFiltradas.filter(c => c.materiaId === m.id);
-      if (calsM.length === 0) return "";
-      const promAnual = promedioMat(m.id, tipo==="anual" ? null : tri);
-      const promCell = promAnual !== null
-        ? `<td style="text-align:center;font-weight:800;font-size:15px;color:${promAnual>=7?"#059669":promAnual>=6?"#D97706":"#DC2626"}">${promAnual.toFixed(1)}</td>`
-        : `<td style="text-align:center;color:#94A3B8">—</td>`;
-      const promediosTri = tipo === "anual"
-        ? [1,2,3].map(t2 => {
-            const v = promedioMat(m.id, t2);
-            return v !== null
-              ? `<td style="text-align:center;font-weight:700;color:${v>=7?"#059669":v>=6?"#D97706":"#DC2626"}">${v.toFixed(1)}</td>`
-              : `<td style="text-align:center;color:#94A3B8">—</td>`;
-          }).join("")
-        : "";
-      const notasRows = [...calsM].sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||"")).map(c => {
-        const n = esNum(c.valor) ? Number(c.valor) : null;
-        const color = c.valor==="PENDIENTE"?"#C2410C":!esNum(c.valor)?"#6D28D9":n>=7?"#059669":n>=6?"#D97706":"#DC2626";
-        const bg    = c.valor==="PENDIENTE"?"#FFF7ED":!esNum(c.valor)?"#F5F3FF":n>=7?"#ECFDF5":n>=6?"#FFFBEB":"#FEF2F2";
-        return `<tr style="background:#FAFAFA">
-          <td style="padding:5px 12px 5px 28px;font-size:11px;color:#64748B">${c.fecha?fmtFull(c.fecha):"—"}</td>
-          <td style="padding:5px 8px;font-size:11px;color:#64748B">${c.tipo||"—"}</td>
-          <td style="padding:5px 8px;font-size:11px;color:#475569">${c.desc||"—"}</td>
-          ${tipo==="anual"?`<td style="text-align:center;font-size:10px;color:#94A3B8">${TRI_LBL[(c.trimestre||1)-1]}</td>`:""}
-          <td style="text-align:center;padding:5px 8px"><span style="display:inline-block;padding:2px 8px;border-radius:99px;font-weight:700;font-size:11px;background:${bg};color:${color}">${c.valor}</span></td>
-        </tr>${c.obs?`<tr style="background:#FAFAFA"><td colspan="${tipo==="anual"?5:4}" style="padding:0 12px 6px 28px;font-size:10.5px;color:#475569;white-space:pre-wrap">💬 ${esc(c.obs)}</td></tr>`:""}`;
-      }).join("");
-      return `
-        <tr style="background:#F8FAFC;border-top:2px solid #E2E8F0">
-          <td colspan="2" style="padding:10px 12px">
-            <div style="display:flex;align-items:center;gap:8px">
-              <div style="width:10px;height:10px;border-radius:50%;background:${m.color};flex-shrink:0"></div>
-              <span style="font-weight:700;font-size:13px;color:#0F172A">${m.nombre}</span>
-            </div>
-          </td>
-          ${tipo==="anual" ? promediosTri : ""}
-          ${promCell}
-        </tr>${notasRows}`;
-    }).join("");
+    const mats = (materias||[]).filter(m => calsFiltradas.some(c => c.materiaId === m.id));
+    const nums = calsFiltradas.filter(c => esNum(c.valor));
+    const aprob = nums.filter(c => Number(c.valor) >= 6).length;
+    const desap = nums.length - aprob;
+    const pend  = calsFiltradas.filter(c => c.valor === "PENDIENTE").length;
 
-    const ps = (materias||[]).map(m => promedioMat(m.id, tipo==="anual"?null:tri)).filter(v=>v!==null);
-    const pg = tipo==="anual"
+    const ps = (materias||[]).map(m => promedioMat(m.id, anual?null:tri)).filter(v=>v!==null);
+    const pg = anual
       ? (ps.length ? ps.reduce((a,b)=>a+b,0)/ps.length : null)
       : (ps.length ? Math.ceil(ps.reduce((a,b)=>a+b,0)/ps.length*2)/2 : null);
-    const promedioFinalHTML = pg
-      ? `<div style="margin-top:28px;padding:16px 20px;background:#EFF6FF;border:1.5px solid #BFDBFE;border-radius:12px;display:flex;justify-content:space-between;align-items:center">
-          <div style="font-weight:700;font-size:14px;color:#1D4ED8">Promedio General${tipo==="anual"?" Anual":` — ${TRI_LBL[tri-1]}`}</div>
-          <div style="font-size:32px;font-weight:800;font-family:monospace;color:#1D4ED8">${pg.toFixed(2)}</div>
-        </div>` : "";
+
+    const kpi = (label, value, color) => `<div class="kpi"><div class="kpi-l">${label}</div><div class="kpi-v" style="color:${color}">${value}</div></div>`;
+
+    const resumenRows = mats.map(m => {
+      const v = promedioMat(m.id, anual?null:tri);
+      const triCells = anual ? [1,2,3].map(t2 => { const x = promedioMat(m.id,t2); return `<td class="c" style="color:${colN(x)};font-weight:700">${x!==null?x.toFixed(1):"—"}</td>`; }).join("") : "";
+      const n = calsFiltradas.filter(c => c.materiaId === m.id).length;
+      return `<tr>
+        <td><span class="dot" style="background:${m.color}"></span>${esc(m.nombre)}</td>
+        <td class="c muted">${n}</td>
+        ${triCells}
+        <td class="c">${v!==null?pill(v.toFixed(1),colN(v),bgN(v)):'<span class="muted">—</span>'}</td>
+      </tr>`;
+    }).join("");
+
+    const detalle = mats.map(m => {
+      const calsM = [...calsFiltradas.filter(c => c.materiaId === m.id)].sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||""));
+      const v = promedioMat(m.id, anual?null:tri);
+      const rows = calsM.map(c => {
+        const n = esNum(c.valor) ? Number(c.valor) : null;
+        const isP = c.valor === "PENDIENTE";
+        const color = isP ? "#C2410C" : n===null ? "#6D28D9" : colN(n);
+        const bg    = isP ? "#FFEDD5" : n===null ? "#EDE9FE" : bgN(n);
+        return `<tr>
+          <td class="muted nw">${c.fecha?fmtFull(c.fecha):"—"}</td>
+          <td class="muted">${esc(c.tipo||"—")}</td>
+          <td>${esc(c.desc||"—")}${c.obs?`<div class="obs">Obs.: ${esc(c.obs)}</div>`:""}</td>
+          ${anual?`<td class="c muted">${TRI_LBL[(c.trimestre||1)-1]}</td>`:""}
+          <td class="c">${pill(isP?"Pend.":esc(c.valor),color,bg)}</td>
+        </tr>`;
+      }).join("");
+      return `<div class="mat">
+        <div class="mat-h" style="border-left:5px solid ${m.color}">
+          <span class="mat-n">${esc(m.nombre)}</span>
+          <span class="mat-p">Promedio ${v!==null?`<b style="color:${colN(v)}">${v.toFixed(1)}</b>`:"—"}</span>
+        </div>
+        <table class="det"><thead><tr><th>Fecha</th><th>Tipo</th><th>Descripción</th>${anual?'<th class="c">Trim.</th>':""}<th class="c">Nota</th></tr></thead><tbody>${rows}</tbody></table>
+      </div>`;
+    }).join("");
 
     const w = window.open("","_blank");
     w.document.write(`<!DOCTYPE html><html lang="es"><head>
-      <meta charset="UTF-8"><title>EduTrack — ${titulo}</title>
+      <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>EduTrack — ${titulo}</title>
       <style>
-        *{box-sizing:border-box;margin:0;padding:0}
-        body{font-family:'Segoe UI',sans-serif;padding:36px;color:#0F172A;background:#fff}
-        .header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:28px;padding-bottom:16px;border-bottom:2px solid #E2E8F0}
-        .titulo{font-size:22px;font-weight:800;color:#0F172A;letter-spacing:-.02em;margin-top:6px}
-        .subtitulo{font-size:13px;color:#64748B;margin-top:3px}
-        .alumno-box{text-align:right}
-        .alumno-nombre{font-size:15px;font-weight:700;color:#0F172A}
-        .alumno-sub{font-size:12px;color:#64748B;margin-top:2px}
-        table{width:100%;border-collapse:collapse;margin-top:8px}
-        th{text-align:left;font-size:10px;font-weight:700;color:#94A3B8;text-transform:uppercase;letter-spacing:.06em;padding:8px 12px;border-bottom:1.5px solid #E2E8F0;background:#F8FAFC}
-        td{padding:8px 12px;border-bottom:1px solid #F1F5F9}
-        .footer{margin-top:28px;font-size:10px;color:#94A3B8;text-align:center;padding-top:12px;border-top:1px solid #F1F5F9}
-        @media print{body{padding:20px}@page{margin:1cm}}
+        *{box-sizing:border-box;margin:0;padding:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+        body{font-family:'Segoe UI',system-ui,-apple-system,Roboto,sans-serif;color:#0F172A;background:#fff;font-size:12px;line-height:1.4}
+        .page{max-width:820px;margin:0 auto;padding:0 0 24px}
+        .band{background:linear-gradient(135deg,#312E81 0%,#4F46E5 100%);color:#fff;padding:26px 32px 22px;border-radius:0 0 18px 18px}
+        .brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:13px;letter-spacing:.02em;opacity:.95}
+        .brand svg{width:26px;height:26px}
+        .band h1{font-size:25px;font-weight:800;letter-spacing:-.02em;margin-top:14px}
+        .band .sub{font-size:13px;opacity:.85;margin-top:3px}
+        .wrap{padding:0 32px}
+        .info{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:-16px}
+        .info>div{background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:9px 12px;box-shadow:0 2px 8px rgba(15,23,42,.06)}
+        .info small{display:block;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#94A3B8}
+        .info b{display:block;font-size:12.5px;margin-top:2px;color:#0F172A;word-break:break-word}
+        .kpis{display:grid;grid-template-columns:1.4fr repeat(4,1fr);gap:10px;margin-top:16px}
+        .kpi{border:1px solid #E2E8F0;border-radius:12px;padding:10px 12px;background:#F8FAFC;text-align:center}
+        .kpi.main{background:#EEF2FF;border-color:#C7D2FE}
+        .kpi-l{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#64748B}
+        .kpi-v{font-size:22px;font-weight:800;font-family:'DM Mono',Consolas,monospace;margin-top:3px;line-height:1.1}
+        h2{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:#4F46E5;margin:22px 0 8px;display:flex;align-items:center;gap:8px}
+        h2::after{content:"";flex:1;height:1px;background:#E2E8F0}
+        table{width:100%;border-collapse:collapse}
+        th{text-align:left;font-size:9px;font-weight:700;color:#94A3B8;text-transform:uppercase;letter-spacing:.06em;padding:7px 10px;border-bottom:1.5px solid #E2E8F0}
+        td{padding:8px 10px;border-bottom:1px solid #F1F5F9;vertical-align:top}
+        .c{text-align:center}.muted{color:#64748B}.nw{white-space:nowrap}
+        .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:-1px}
+        .res td{font-weight:600}
+        .mat{margin-bottom:14px;border:1px solid #E2E8F0;border-radius:12px;overflow:hidden;break-inside:avoid;page-break-inside:avoid}
+        .mat-h{display:flex;justify-content:space-between;align-items:center;padding:9px 14px;background:#F8FAFC}
+        .mat-n{font-weight:800;font-size:13px}.mat-p{font-size:11px;color:#64748B}.mat-p b{font-size:14px;font-family:'DM Mono',Consolas,monospace}
+        .det{table-layout:fixed}.det th:nth-child(1){width:15%}.det th:nth-child(2){width:14%}.det th:last-child{width:13%}.det td{font-size:11.5px}.det tr:last-child td{border-bottom:none}
+        .obs{margin-top:4px;padding:4px 8px;background:#FFFBEB;border-left:3px solid #F59E0B;border-radius:4px;font-size:10.5px;color:#475569;white-space:pre-wrap}
+        .vacio{text-align:center;color:#94A3B8;padding:30px 0}
+        .footer{margin:26px 32px 0;padding-top:10px;border-top:1px solid #E2E8F0;font-size:10px;color:#94A3B8;display:flex;justify-content:space-between}
+        @media (max-width:640px){.info{grid-template-columns:repeat(2,1fr)}.kpis{grid-template-columns:repeat(2,1fr)}.band{padding:20px}.wrap{padding:0 16px}.footer{margin:20px 16px 0}}
+        @media print{@page{size:A4;margin:0}body{font-size:11.5px}.page{max-width:none}.band{border-radius:0}.wrap{padding:0 14mm}.footer{margin:18px 14mm 0}.info{grid-template-columns:repeat(4,1fr)!important}.kpis{grid-template-columns:1.4fr repeat(4,1fr)!important}}
       </style>
-    </head><body>
-      <div class="header">
-        <div>
-          <div style="font-size:28px">🎓</div>
-          <div class="titulo">${titulo}</div>
-          <div class="subtitulo">EduTrack — Informe de calificaciones</div>
-        </div>
-        <div class="alumno-box">
-          <div class="alumno-nombre">${alumno}</div>
-          <div class="alumno-sub">${escuela}</div>
-          <div class="alumno-sub">${anio}</div>
-          <div class="alumno-sub" style="margin-top:4px;color:#94A3B8">Generado: ${fechaGen}</div>
-        </div>
+    </head><body><div class="page">
+      <div class="band">
+        <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/></svg>EduTrack</div>
+        <h1>Informe de calificaciones</h1>
+        <div class="sub">${periodo === "Anual" ? "Resumen del ciclo lectivo completo" : periodo} · Ciclo lectivo ${anio}</div>
       </div>
-      <table>
-        <thead><tr>
-          <th colspan="2">Materia / Nota</th>
-          ${tipo==="anual"?"<th style='text-align:center'>1°T</th><th style='text-align:center'>2°T</th><th style='text-align:center'>3°T</th>":""}
-          <th style="text-align:center">Promedio</th>
-        </tr></thead>
-        <tbody>${filasMaterias||"<tr><td colspan='5' style='text-align:center;color:#94A3B8;padding:20px'>Sin calificaciones registradas.</td></tr>"}</tbody>
-      </table>
-      ${promedioFinalHTML}
-      <div class="footer">Informe generado por EduTrack · ${fechaGen}</div>
-      <script>window.onload=function(){window.print();}<\/script>
-    </body></html>`);
+      <div class="wrap">
+        <div class="info">
+          <div><small>Alumno/a</small><b>${alumno}</b></div>
+          <div><small>Institución</small><b>${escuela||"—"}</b></div>
+          <div><small>Período</small><b>${periodo}</b></div>
+          <div><small>Emitido</small><b>${fechaGen}</b></div>
+        </div>
+        ${mats.length===0 ? '<div class="vacio">Sin calificaciones registradas en este período.</div>' : `
+        <div class="kpis">
+          <div class="kpi main"><div class="kpi-l">Promedio general</div><div class="kpi-v" style="color:#4338CA">${pg!==null?pg.toFixed(2):"—"}</div></div>
+          ${kpi("Notas",calsFiltradas.length,"#0F172A")}
+          ${kpi("Aprobadas",aprob,"#047857")}
+          ${kpi("Desaprobadas",desap,"#B91C1C")}
+          ${kpi("Pendientes",pend,"#C2410C")}
+        </div>
+        <h2>Promedios por materia</h2>
+        <table class="res"><thead><tr><th>Materia</th><th class="c">Notas</th>${anual?'<th class="c">1°T</th><th class="c">2°T</th><th class="c">3°T</th>':""}<th class="c">Promedio</th></tr></thead><tbody>${resumenRows}</tbody></table>
+        <h2>Detalle de calificaciones</h2>
+        ${detalle}`}
+      </div>
+      <div class="footer"><span>Informe generado por EduTrack</span><span>${fechaGen}</span></div>
+      <script>window.onload=function(){setTimeout(function(){window.print();},300);}<\/script>
+    </div></body></html>`);
     w.document.close();
   };
 
@@ -3849,10 +3950,10 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
         <div style={{fontWeight:600,fontSize:13,color:t.text,marginBottom:12}}>¿Qué informe querés generar?</div>
         <div style={{display:"flex",gap:8,marginBottom:tipo==="trimestre"?12:0,flexWrap:"wrap"}}>
           <button className={`btn ${tipo==="trimestre"?"btn-primary":"btn-ghost"}`} style={{flex:1,minWidth:140}} onClick={()=>setTipo("trimestre")}>
-            📋 Por Trimestre
+            Por trimestre
           </button>
           <button className={`btn ${tipo==="anual"?"btn-primary":"btn-ghost"}`} style={{flex:1,minWidth:140}} onClick={()=>setTipo("anual")}>
-            📅 Anual completo
+            Anual completo
           </button>
         </div>
         {tipo==="trimestre"&&(
@@ -3875,7 +3976,7 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
             <div style={{fontSize:12,color:t.text3,marginTop:2}}>{config?.alumno} · {config?.nombre}</div>
           </div>
           <button className="btn btn-primary" style={{display:"flex",alignItems:"center",gap:8}} onClick={generarPDF}>
-            🖨️ Generar PDF
+            <Icon name="file" size={15}/>Generar PDF
           </button>
         </div>
 
