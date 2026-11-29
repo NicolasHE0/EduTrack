@@ -83,12 +83,12 @@ const renderMd = (text) => {
 
 
 // Aviso flotante para validaciones (sin estado, funciona desde cualquier formulario)
-const avisar = (msg) => {
+const avisar = (msg, ok) => {
   try {
     document.getElementById("et-toast")?.remove();
     const el = document.createElement("div");
     el.id = "et-toast"; el.setAttribute("role","alert"); el.textContent = msg;
-    el.style.cssText = "position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 14px);transform:translateX(-50%);z-index:99999;width:max-content;background:#B91C1C;color:#fff;padding:11px 18px;border-radius:12px;font:600 13.5px/1.35 'DM Sans',system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28);max-width:calc(100vw - 32px);text-align:center;";
+    el.style.cssText = `position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 14px);transform:translateX(-50%);z-index:99999;width:max-content;background:${ok?'#047857':'#B91C1C'};color:#fff;padding:11px 18px;border-radius:12px;font:600 13.5px/1.35 'DM Sans',system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28);max-width:calc(100vw - 32px);text-align:center;`;
     document.body.appendChild(el);
     setTimeout(()=>el.remove(), 3500);
   } catch(e) {}
@@ -372,6 +372,11 @@ tr:hover td{background:${t.rowHover};}
 .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;}
 .only-mob{display:none;}
 .gcals>*{min-width:0;}
+.switch{position:relative;width:44px;height:26px;border-radius:99px;background:${t.border};border:none;cursor:pointer;flex-shrink:0;transition:background .2s;padding:0;}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s;}
+.switch.on{background:var(--accent);}
+.switch.on::after{transform:translateX(18px);}
+.btn:disabled{cursor:default;}
 .hoy-row{display:flex;align-items:center;gap:12px;padding:11px 12px 11px 17px;border-radius:14px;background:${t.card};border:1px solid ${t.border};position:relative;overflow:hidden;}
 .hoy-row::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--mc,${t.border});}
 .hoy-check{width:30px;height:30px;border-radius:50%;border:2px solid ${t.border};background:transparent;display:grid;place-items:center;cursor:pointer;color:transparent;flex-shrink:0;transition:all .15s;padding:0;}
@@ -3772,7 +3777,7 @@ function CiclosCard({ciclos,cicloActivo,onCambiar,onCrear,onEliminar,tema:t}) {
                 : Number(c)<hoyAnio && <span className="badge" style={{background:"var(--warn-bg)",color:"var(--warn-fg)"}}>Anterior</span>}
               <span style={{flex:1}}/>
               {!activo&&<button className="btn btn-ghost" style={{padding:"6px 12px"}} onClick={()=>onCambiar(c)}>Ver este ciclo</button>}
-              {!activo&&ciclos.length>1&&<button className="btn btn-danger" style={{padding:"6px 10px"}} title={`Eliminar ciclo ${c}`} onClick={()=>eliminar(c)}>🗑</button>}
+              {!activo&&ciclos.length>1&&<button className="btn btn-danger" style={{padding:"6px 10px"}} title={`Eliminar ciclo ${c}`} onClick={()=>eliminar(c)} aria-label={`Eliminar ciclo ${c}`}><Icon name="trash" size={14}/></button>}
             </div>
           );
         })}
@@ -3788,7 +3793,7 @@ function CiclosCard({ciclos,cicloActivo,onCambiar,onCrear,onEliminar,tema:t}) {
               onKeyDown={e=>e.key==="Enter"&&crear()} placeholder="2027"
               style={{fontFamily:"'DM Mono',monospace",fontWeight:700}}/>
           </div>
-          <button className="btn btn-primary" onClick={crear}>+ Crear ciclo {anio}</button>
+          <button className="btn btn-primary" onClick={crear}><span className="seg-ic"><Icon name="plus" size={15}/></span>Crear ciclo {anio}</button>
         </div>
         <label style={{display:"flex",alignItems:"flex-start",gap:8,marginTop:12,fontSize:12.5,color:t.text2,cursor:"pointer",lineHeight:1.45}}>
           <input type="checkbox" checked={copiar} onChange={e=>setCopiar(e.target.checked)} style={{width:15,height:15,marginTop:2}}/>
@@ -3811,166 +3816,301 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
 
   const [formC,setFormC]=useState(config);
   const [formT,setFormT]=useState(trimestres);
-  const [formD,setFormD]=useState({fecha:today(),tipo:"feriado",desc:""});
+  const [formD,setFormD]=useState({fecha:today(),hasta:"",tipo:"feriado",desc:""});
   const [formE,setFormE]=useState({icono:"🔗",nombre:"",url:""});
+  const [verPasados,setVerPasados]=useState(false);
+  useEffect(()=>{ setFormC(config); setFormT(trimestres); },[cicloActivo]); // eslint-disable-line
 
-  const saveC=()=>upd("config",{...formC,darkMode:config.darkMode});
-  const saveT=()=>upd("trimestres",formT);
-  const addD=()=>{
-    if (!formD.fecha) { avisar("Falta completar: fecha"); return; }
-    upd("diasEspeciales",[...diasEspeciales,{id:uid(),...formD}]);
-    setFormD(f=>({...f,desc:""}));
+  const hoy   = today();
+  const ms    = f => new Date(f+"T00:00").getTime();
+  const pad   = n => String(n).padStart(2,"0");
+  const iso   = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  const cap   = x => x.charAt(0).toUpperCase()+x.slice(1);
+  const dCorta= f => new Date(f+"T00:00").toLocaleDateString("es-AR",{day:"numeric",month:"short"}).replace(".","");
+
+  // ── Datos personales
+  const dirtyC = formC.alumno!==config.alumno || formC.nombre!==config.nombre || !!formC.motivacion!==!!config.motivacion;
+  const saveC  = () => { upd("config",{...formC,darkMode:config.darkMode}); avisar("Datos guardados",true); };
+
+  // ── Trimestres
+  const dirtyT = JSON.stringify(formT)!==JSON.stringify(trimestres);
+  const errT   = formT.map((x,i)=>{
+    if (x.inicio && x.fin && x.fin < x.inicio) return "El fin es anterior al inicio";
+    if (i>0 && x.inicio && formT[i-1].fin && x.inicio <= formT[i-1].fin) return "Se superpone con el trimestre anterior";
+    return null;
+  });
+  const saveT  = () => {
+    if (errT.some(Boolean)) { avisar("Revisá las fechas: hay trimestres con errores"); return; }
+    upd("trimestres",formT); avisar("Fechas guardadas",true);
   };
-  const reset=()=>{
+  const triOk  = formT.every(x=>x.inicio&&x.fin&&x.fin>=x.inicio);
+  const minT   = triOk ? Math.min(...formT.map(x=>ms(x.inicio))) : 0;
+  const maxT   = triOk ? Math.max(...formT.map(x=>ms(x.fin)))    : 1;
+  const pos    = f => Math.max(0,Math.min(100,(ms(f)-minT)/((maxT-minT)||1)*100));
+  const triCol = ["var(--accent)","var(--violet-fg)","var(--ok-fg)"];
+  const triEstado = x => !x.inicio||!x.fin ? null : hoy<x.inicio ? {l:"Próximo",bg:t.hover,c:t.text3} : hoy>x.fin ? {l:"Finalizado",bg:t.hover,c:t.text4} : {l:"En curso",bg:"var(--accent)",c:"#fff"};
+  const semanas = x => x.inicio&&x.fin&&x.fin>=x.inicio ? Math.max(1,Math.round((ms(x.fin)-ms(x.inicio))/864e5/7)) : null;
+
+  // ── Días no lectivos (agrupados: un rango de vacaciones = un solo renglón)
+  const TIPOS = {
+    feriado:    {l:"Feriado",    bg:"var(--warn-bg)", c:"var(--warn-fg)"},
+    festivo:    {l:"Festivo",    bg:"var(--ok-bg)",   c:"var(--ok-fg)"},
+    vacaciones: {l:"Vacaciones", bg:"var(--info-bg)", c:"var(--info-fg)"},
+  };
+  const addD = () => {
+    if (!formD.fecha) { avisar("Falta completar: fecha"); return; }
+    if (formD.hasta && formD.hasta < formD.fecha) { avisar("La fecha final es anterior a la inicial"); return; }
+    const fin = formD.hasta || formD.fecha;
+    const n   = Math.round((ms(fin)-ms(formD.fecha))/864e5)+1;
+    if (n > 120) { avisar("El rango es demasiado largo (máximo 120 días)"); return; }
+    const grupo = n>1 ? uid() : undefined;
+    const nuevos = [];
+    for (let i=0;i<n;i++) { const d=new Date(formD.fecha+"T00:00"); d.setDate(d.getDate()+i); nuevos.push({id:uid(),fecha:iso(d),tipo:formD.tipo,desc:formD.desc,...(grupo?{grupo}:{})}); }
+    upd("diasEspeciales",[...diasEspeciales,...nuevos]);
+    setFormD(f=>({...f,hasta:"",desc:""}));
+  };
+  const grupos = (()=>{
+    const m = new Map();
+    [...diasEspeciales].sort((a,b)=>a.fecha.localeCompare(b.fecha)).forEach(d=>{
+      const k = d.grupo || d.id;
+      if (!m.has(k)) m.set(k,{k,tipo:d.tipo,desc:d.desc,desde:d.fecha,hasta:d.fecha,ids:[]});
+      const g = m.get(k); g.hasta = d.fecha; g.ids.push(d.id);
+    });
+    return [...m.values()].sort((a,b)=>a.desde.localeCompare(b.desde));
+  })();
+  const pasados  = grupos.filter(g=>g.hasta<hoy);
+  const visibles = verPasados ? grupos : grupos.filter(g=>g.hasta>=hoy);
+  const porMes   = [];
+  visibles.forEach(g=>{
+    const lbl = cap(new Date(g.desde+"T00:00").toLocaleDateString("es-AR",{month:"long",year:"numeric"}));
+    const ult = porMes[porMes.length-1];
+    if (ult && ult.lbl===lbl) ult.items.push(g); else porMes.push({lbl,items:[g]});
+  });
+
+  const reset = () => {
     if (!window.confirm(`¿Resetear todos los datos del ciclo ${cicloActivo}? Los demás ciclos no se tocan.`)) return;
     onReset();
   };
+  const irA = id => document.getElementById(id)?.scrollIntoView({behavior:"smooth",block:"start"});
+  const gcalOn = !!localStorage.getItem("gcal_token");
+  const titulo = (icon,txt,extra) => (
+    <div style={{display:"flex",alignItems:"center",gap:9,marginBottom:12}}>
+      <span className="sec-ic" style={{width:30,height:30,borderRadius:9}}><Icon name={icon} size={16}/></span>
+      <div style={{fontWeight:800,fontSize:15,color:t.text,flex:1}}>{txt}</div>{extra}
+    </div>
+  );
 
   return (
     <div>
       <div className="sec-title"><span className="sec-ic"><Icon name="sliders" size={19}/></span>Configuración</div>
-      <div className="sec-sub">Ciclos lectivos, datos personales y calendario escolar.</div>
-      <CiclosCard ciclos={ciclos} cicloActivo={cicloActivo} onCambiar={onCambiar} onCrear={onCrear} onEliminar={onEliminar} tema={t}/>
-      <div className="g2" style={{marginBottom:14}}>
+      <div className="sec-sub">Tu cuenta, los ciclos lectivos y el calendario escolar.</div>
+
+      <div style={{display:"flex",gap:6,overflowX:"auto",paddingBottom:4,marginBottom:14}}>
+        {[["cfg-perfil","Perfil"],["cfg-ciclos","Ciclos"],["cfg-tri","Trimestres"],["cfg-dias","Feriados"],["cfg-links","Enlaces"]].map(([id,l])=>(
+          <button key={id} className="est-chip" style={{whiteSpace:"nowrap"}} onClick={()=>irA(id)}>{l}</button>
+        ))}
+      </div>
+
+      {/* ───────── Perfil + cuenta ───────── */}
+      <div id="cfg-perfil" className="g2" style={{marginBottom:14,scrollMarginTop:70}}>
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="users" size={15}/></span>Datos Personales</div>
-          <div style={{marginBottom:8}}><div className="lbl">Nombre</div><input className="inp" value={formC.alumno} onChange={e=>setFormC(f=>({...f,alumno:e.target.value}))}/></div>
-          <div style={{marginBottom:8}}><div className="lbl">Institución</div><input className="inp" value={formC.nombre} onChange={e=>setFormC(f=>({...f,nombre:e.target.value}))}/></div>
-          <div style={{display:"flex",alignItems:"center",gap:7,marginBottom:12,cursor:"pointer"}} onClick={()=>setFormC(f=>({...f,motivacion:!f.motivacion}))}>
-            <input type="checkbox" checked={formC.motivacion} readOnly style={{width:14,height:14}}/>
-            <span style={{fontSize:13,color:t.text2}}>Mostrar frase motivacional</span>
-          </div>
-          <button className="btn btn-primary" onClick={saveC}>Guardar</button>
-          <div style={{marginTop:14,paddingTop:12,borderTop:`1.5px solid ${t.border}`}}>
-            <div style={{display:"flex",alignItems:"center",gap:9,marginBottom:10}}>
-              <Avatar user={user} size={30}/>
-              <div>
-                <div style={{fontSize:12,fontWeight:600,color:t.text}}>{user.displayName}</div>
-                <div style={{fontSize:10,color:t.text4}}>{user.email}</div>
-              </div>
+          {titulo("users","Datos personales")}
+          <div style={{marginBottom:10}}><div className="lbl">Nombre</div><input className="inp" value={formC.alumno} onChange={e=>setFormC(f=>({...f,alumno:e.target.value}))}/></div>
+          <div style={{marginBottom:12}}><div className="lbl">Institución</div><input className="inp" value={formC.nombre} onChange={e=>setFormC(f=>({...f,nombre:e.target.value}))}/></div>
+          <div style={{display:"flex",alignItems:"center",gap:12,padding:"10px 0",borderTop:`1px solid ${t.border}`}}>
+            <div style={{flex:1}}>
+              <div style={{fontSize:13,fontWeight:600,color:t.text}}>Frase motivacional</div>
+              <div style={{fontSize:12,color:t.text3}}>Se muestra en el Resumen.</div>
             </div>
-            <button className="btn btn-ghost" style={{width:"100%",display:"flex",alignItems:"center",gap:8,justifyContent:"center",fontSize:12}} onClick={conectarCalendar}>
-              <svg width="14" height="14" viewBox="0 0 48 48"><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.16C6.51 42.68 14.62 48 24 48z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.16C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.33 2.56 13.22l7.98 6.16C12.43 13.72 17.74 9.5 24 9.5z"/></svg>
-              {localStorage.getItem("gcal_token") ? "✅ Google Calendar conectado" : "Conectar Google Calendar"}
-            </button>
-            {localStorage.getItem("gcal_token")&&(
-              <div style={{fontSize:10,color:t.text4,marginTop:4,textAlign:"center"}}>
-                Los nuevos eventos se crean automáticamente en tu calendario.
-                <button style={{background:"none",border:"none",color:t.text4,cursor:"pointer",fontSize:10,textDecoration:"underline",marginLeft:4}}
-                  onClick={()=>{localStorage.removeItem("gcal_token");window.location.reload();}}>
-                  Desconectar
-                </button>
-              </div>
-            )}
+            <button className={`switch${formC.motivacion?" on":""}`} role="switch" aria-checked={!!formC.motivacion} aria-label="Frase motivacional" onClick={()=>setFormC(f=>({...f,motivacion:!f.motivacion}))}/>
           </div>
+          <button className="btn btn-primary" disabled={!dirtyC} style={{opacity:dirtyC?1:.45,marginTop:4}} onClick={saveC}>{dirtyC?"Guardar cambios":"Sin cambios"}</button>
         </div>
+
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Fechas de Trimestres · {cicloActivo}</div>
-          {[0,1,2].map(i=>(
-            <div key={i} style={{marginBottom:10}}>
-              <div style={{fontWeight:600,fontSize:12,color:t.text2,marginBottom:4}}>{TRI_LBL[i]}</div>
-              <div className="rw">
-                <div style={{flex:1}}><div className="lbl">Inicio</div>
-                  <input type="date" className="inp" value={formT[i].inicio} onChange={e=>setFormT(t2=>t2.map((x,j)=>j===i?{...x,inicio:e.target.value}:x))}/>
-                </div>
-                <div style={{flex:1}}><div className="lbl">Fin</div>
-                  <input type="date" className="inp" value={formT[i].fin} onChange={e=>setFormT(t2=>t2.map((x,j)=>j===i?{...x,fin:e.target.value}:x))}/>
-                </div>
+          {titulo("cloud","Cuenta y sincronización")}
+          <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:14}}>
+            <Avatar user={user} size={46}/>
+            <div style={{minWidth:0}}>
+              <div style={{fontWeight:700,fontSize:14,color:t.text}}>{user.displayName}</div>
+              <div style={{fontSize:12,color:t.text3,overflow:"hidden",textOverflow:"ellipsis"}}>{user.email}</div>
+            </div>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:10,padding:"12px",borderRadius:12,background:t.hover,border:`1px solid ${t.border}`}}>
+            <svg width="22" height="22" viewBox="0 0 48 48" style={{flexShrink:0}}><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.16C6.51 42.68 14.62 48 24 48z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.16C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.33 2.56 13.22l7.98 6.16C12.43 13.72 17.74 9.5 24 9.5z"/></svg>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{fontSize:13,fontWeight:700,color:t.text}}>Google Calendar</div>
+              <div style={{fontSize:12,color:gcalOn?"var(--ok-fg)":t.text3,display:"flex",alignItems:"center",gap:5}}>
+                {gcalOn&&<Icon name="check" size={12}/>}{gcalOn?"Conectado":"Sin conectar"}
               </div>
             </div>
-          ))}
-          <button className="btn btn-primary" onClick={saveT}>Guardar fechas</button>
+            {gcalOn
+              ? <button className="btn btn-ghost" style={{padding:"6px 12px",fontSize:12}} onClick={()=>{localStorage.removeItem("gcal_token");window.location.reload();}}>Desconectar</button>
+              : <button className="btn btn-primary" style={{padding:"6px 12px",fontSize:12}} onClick={conectarCalendar}>Conectar</button>}
+          </div>
+          <div style={{fontSize:12,color:t.text3,marginTop:8,lineHeight:1.5}}>
+            {gcalOn?"Las tareas y evaluaciones nuevas de la Agenda se crean solas en tu calendario.":"Conectalo para que lo que cargues en la Agenda aparezca en tu calendario."}
+          </div>
         </div>
       </div>
 
-      <div className="card" style={{marginBottom:12}}>
-        <div style={{fontWeight:700,fontSize:14,marginBottom:10,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Feriados, Vacaciones y Festivos</div>
-        <div className="rw" style={{marginBottom:10}}>
-          <div><div className="lbl">Fecha</div><input type="date" className="inp" value={formD.fecha} onChange={e=>setFormD(f=>({...f,fecha:e.target.value}))}/></div>
-          <div><div className="lbl">Tipo</div>
-            <select className="inp" value={formD.tipo} onChange={e=>setFormD(f=>({...f,tipo:e.target.value}))}>
-              <option value="feriado">Feriado Nacional</option>
-              <option value="festivo">Día Festivo</option>
-              <option value="vacaciones">Vacaciones</option>
-            </select>
+      {/* ───────── Ciclos ───────── */}
+      <div id="cfg-ciclos" style={{scrollMarginTop:70}}>
+        <CiclosCard ciclos={ciclos} cicloActivo={cicloActivo} onCambiar={onCambiar} onCrear={onCrear} onEliminar={onEliminar} tema={t}/>
+      </div>
+
+      {/* ───────── Trimestres ───────── */}
+      <div id="cfg-tri" className="card" style={{marginBottom:14,scrollMarginTop:70}}>
+        {titulo("calendar",`Trimestres · ${cicloActivo}`)}
+        {triOk&&(
+          <div style={{margin:"6px 2px 22px"}}>
+            <div style={{position:"relative",height:12,borderRadius:99,background:t.hover}}>
+              {formT.map((x,i)=>(
+                <div key={i} style={{position:"absolute",top:0,bottom:0,left:`${pos(x.inicio)}%`,width:`${Math.max(pos(x.fin)-pos(x.inicio),1.5)}%`,background:triCol[i],borderRadius:99,opacity:.9}}/>
+              ))}
+              {hoy>=formT[0].inicio&&hoy<=formT[2].fin&&(
+                <div style={{position:"absolute",top:-5,left:`${pos(hoy)}%`,width:3,height:22,background:t.text,borderRadius:2,transform:"translateX(-1px)"}}>
+                  <span style={{position:"absolute",top:24,left:"50%",transform:"translateX(-50%)",fontSize:10,fontWeight:800,color:t.text,whiteSpace:"nowrap"}}>Hoy</span>
+                </div>
+              )}
+            </div>
           </div>
-          <div style={{flex:1}}><div className="lbl">Descripción</div>
-            <input className="inp" value={formD.desc} onChange={e=>setFormD(f=>({...f,desc:e.target.value}))} placeholder="Ej: Día del Maestro"/>
-          </div>
-          <button className="btn btn-primary" onClick={addD}>Agregar</button>
+        )}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:12}}>
+          {[0,1,2].map(i=>{
+            const x=formT[i], est=triEstado(x), sem=semanas(x);
+            return (
+              <div key={i} style={{border:`1.5px solid ${errT[i]?"var(--danger-fg)":t.border}`,borderRadius:14,padding:"12px 12px 10px",background:t.card,position:"relative",overflow:"hidden"}}>
+                <div style={{position:"absolute",left:0,top:0,right:0,height:4,background:triCol[i]}}/>
+                <div style={{display:"flex",alignItems:"center",gap:8,margin:"4px 0 10px"}}>
+                  <span style={{width:24,height:24,borderRadius:8,background:triCol[i],color:"#fff",display:"grid",placeItems:"center",fontSize:12,fontWeight:800}}>{i+1}</span>
+                  <span style={{fontWeight:700,fontSize:13.5,color:t.text,flex:1}}>{TRI_LBL[i]}</span>
+                  {est&&<span className="badge" style={{background:est.bg,color:est.c}}>{est.l}</span>}
+                </div>
+                <div className="rw">
+                  <div style={{flex:1}}><div className="lbl">Inicio</div>
+                    <input type="date" className="inp" value={x.inicio} onChange={e=>setFormT(t2=>t2.map((y,j)=>j===i?{...y,inicio:e.target.value}:y))}/>
+                  </div>
+                  <div style={{flex:1}}><div className="lbl">Fin</div>
+                    <input type="date" className="inp" value={x.fin} onChange={e=>setFormT(t2=>t2.map((y,j)=>j===i?{...y,fin:e.target.value}:y))}/>
+                  </div>
+                </div>
+                <div style={{fontSize:12,marginTop:8,minHeight:16,color:errT[i]?"var(--danger-fg)":t.text3,fontWeight:errT[i]?600:500}}>
+                  {errT[i] || (sem?`${sem} ${sem===1?"semana":"semanas"} de clases`:"")}
+                </div>
+              </div>
+            );
+          })}
         </div>
-        {diasEspeciales.length>0&&(
-          <div className="tscroll">
-            <table>
-              <thead><tr><th>Fecha</th><th>Tipo</th><th>Descripción</th><th/></tr></thead>
-              <tbody>
-                {[...diasEspeciales].sort((a,b)=>a.fecha.localeCompare(b.fecha)).map(d=>{
-                  const cfg=d.tipo==="feriado"?{bg:"var(--warn-bg)",c:"var(--warn-fg)",l:"Feriado"}
-                    :d.tipo==="vacaciones"?{bg:"var(--info-bg)",c:"var(--info-fg)",l:"Vacaciones"}
-                    :{bg:"var(--ok-bg)",c:"var(--ok-fg)",l:"Festivo"};
-                  return (
-                    <tr key={d.id}>
-                      <td style={{fontFamily:"'DM Mono',monospace",fontSize:11,whiteSpace:"nowrap",color:t.text2}}>{fmtFull(d.fecha)}</td>
-                      <td><span className="badge" style={{background:cfg.bg,color:cfg.c}}>{cfg.l}</span></td>
-                      <td style={{color:t.text2}}>{d.desc||"—"}</td>
-                      <td><button className="btn btn-danger" style={{padding:"3px 6px",fontSize:11}} onClick={()=>upd("diasEspeciales",diasEspeciales.filter(x=>x.id!==d.id))}>🗑</button></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        <button className="btn btn-primary" disabled={!dirtyT} style={{opacity:dirtyT?1:.45,marginTop:14}} onClick={saveT}>{dirtyT?"Guardar fechas":"Sin cambios"}</button>
+      </div>
+
+      {/* ───────── Feriados y vacaciones ───────── */}
+      <div id="cfg-dias" className="card" style={{marginBottom:14,scrollMarginTop:70}}>
+        {titulo("calendar","Feriados, vacaciones y días especiales")}
+        <div style={{fontSize:12.5,color:t.text3,marginBottom:12,lineHeight:1.5}}>
+          Aparecen marcados en el calendario de la Agenda y en la pantalla Hoy. Para vacaciones largas completá "Hasta" y se carga todo el período de una vez.
+        </div>
+        <div style={{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap"}}>
+          {Object.entries(TIPOS).map(([k,v])=>{
+            const on = formD.tipo===k;
+            return <button key={k} className="est-chip" onClick={()=>setFormD(f=>({...f,tipo:k}))}
+              style={on?{background:v.bg,color:v.c,borderColor:"transparent"}:undefined}>{on&&<Icon name="check" size={12}/>}{v.l}</button>;
+          })}
+        </div>
+        <div className="rw" style={{marginBottom:6}}>
+          <div style={{flex:"1 1 140px"}}><div className="lbl">Desde</div><input type="date" className="inp" value={formD.fecha} onChange={e=>setFormD(f=>({...f,fecha:e.target.value}))}/></div>
+          <div style={{flex:"1 1 140px"}}><div className="lbl">Hasta (opcional)</div><input type="date" className="inp" value={formD.hasta} min={formD.fecha} onChange={e=>setFormD(f=>({...f,hasta:e.target.value}))}/></div>
+          <div style={{flex:"2 1 200px"}}><div className="lbl">Descripción</div>
+            <input className="inp" value={formD.desc} onChange={e=>setFormD(f=>({...f,desc:e.target.value}))} onKeyDown={e=>e.key==="Enter"&&addD()} placeholder="Ej: Vacaciones de invierno"/>
           </div>
+          <button className="btn btn-primary" onClick={addD}><span className="seg-ic"><Icon name="plus" size={15}/></span>Agregar</button>
+        </div>
+
+        {grupos.length===0&&<div style={{textAlign:"center",color:t.text4,fontSize:13,padding:"22px 0 6px"}}>Todavía no cargaste fechas.</div>}
+        {grupos.length>0&&visibles.length===0&&<div style={{textAlign:"center",color:t.text4,fontSize:13,padding:"22px 0 6px"}}>No hay fechas próximas.</div>}
+        {porMes.map(m=>(
+          <div key={m.lbl}>
+            <div className="ag-grp" style={{marginTop:16}}>{m.lbl}</div>
+            <div className="ag-list" style={{gap:8}}>
+              {m.items.map(g=>{
+                const cfg=TIPOS[g.tipo]||TIPOS.festivo, rango=g.ids.length>1;
+                const d0=new Date(g.desde+"T00:00"), pasado=g.hasta<hoy, activo=g.desde<=hoy&&g.hasta>=hoy;
+                return (
+                  <div key={g.k} className="hoy-row" style={{"--mc":cfg.c,opacity:pasado?.55:1,padding:"9px 10px 9px 16px"}}>
+                    <div style={{textAlign:"center",minWidth:42,lineHeight:1.1}}>
+                      <div style={{fontFamily:"'DM Mono',monospace",fontWeight:800,fontSize:20,color:t.text}}>{d0.getDate()}</div>
+                      <div style={{fontSize:10,fontWeight:700,textTransform:"uppercase",color:t.text4}}>{d0.toLocaleDateString("es-AR",{month:"short"}).replace(".","")}</div>
+                    </div>
+                    <div style={{flex:1,minWidth:0}}>
+                      <div style={{fontWeight:700,fontSize:14,color:t.text,wordBreak:"break-word"}}>{g.desc||cfg.l}</div>
+                      <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap",marginTop:3}}>
+                        <span className="badge" style={{background:cfg.bg,color:cfg.c}}>{cfg.l}</span>
+                        <span style={{fontSize:12,color:t.text3}}>{rango?`${dCorta(g.desde)} – ${dCorta(g.hasta)} · ${g.ids.length} días`:cap(d0.toLocaleDateString("es-AR",{weekday:"long"}))}</span>
+                        {activo&&<span className="badge" style={{background:"var(--accent)",color:"#fff"}}>Ahora</span>}
+                      </div>
+                    </div>
+                    <button className="icon-btn" aria-label="Eliminar" title="Eliminar" style={{width:32,height:32,color:"var(--danger-fg)"}}
+                      onClick={()=>upd("diasEspeciales",diasEspeciales.filter(x=>!g.ids.includes(x.id)))}><Icon name="trash" size={15}/></button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+        {pasados.length>0&&(
+          <button className="btn btn-ghost" style={{marginTop:14,fontSize:12}} onClick={()=>setVerPasados(v=>!v)}>
+            {verPasados?"Ocultar fechas pasadas":`Mostrar fechas pasadas (${pasados.length})`}
+          </button>
         )}
       </div>
 
-      {/* Enlaces rápidos */}
-      <div className="card" style={{marginBottom:12}}>
-        <div style={{fontWeight:700,fontSize:14,marginBottom:10,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="link" size={15}/></span>Enlaces Rápidos</div>
-        <div style={{fontSize:12,color:t.text3,marginBottom:10}}>Agregá accesos directos que aparecen en el Dashboard.</div>
-        <div className="rw" style={{marginBottom:10}}>
+      {/* ───────── Enlaces rápidos ───────── */}
+      <div id="cfg-links" className="card" style={{marginBottom:14,scrollMarginTop:70}}>
+        {titulo("link","Enlaces rápidos")}
+        <div style={{fontSize:12.5,color:t.text3,marginBottom:12}}>Accesos directos a la plataforma del colegio, el campus u otras páginas. Aparecen en el Resumen.</div>
+        <div className="rw" style={{marginBottom:12}}>
           <div style={{width:58}}>
             <div className="lbl">Ícono</div>
-            <input className="inp" value={formE.icono}
-              onChange={e=>setFormE(f=>({...f,icono:e.target.value}))}
-              placeholder="🏫" style={{textAlign:"center",fontSize:18,padding:"7px 4px"}}/>
+            <input className="inp" value={formE.icono} onChange={e=>setFormE(f=>({...f,icono:e.target.value}))} placeholder="🏫" style={{textAlign:"center",fontSize:18,padding:"7px 4px"}}/>
           </div>
           <div style={{flex:1,minWidth:110}}>
             <div className="lbl">Nombre</div>
-            <input className="inp" value={formE.nombre}
-              onChange={e=>setFormE(f=>({...f,nombre:e.target.value}))}
-              placeholder="Plataforma del colegio"/>
+            <input className="inp" value={formE.nombre} onChange={e=>setFormE(f=>({...f,nombre:e.target.value}))} placeholder="Plataforma del colegio"/>
           </div>
           <div style={{flex:2,minWidth:140}}>
             <div className="lbl">URL</div>
-            <input className="inp" value={formE.url}
-              onChange={e=>setFormE(f=>({...f,url:e.target.value}))}
-              placeholder="https://..."/>
+            <input className="inp" value={formE.url} onChange={e=>setFormE(f=>({...f,url:e.target.value}))} placeholder="https://..."/>
           </div>
           <button className="btn btn-primary" onClick={()=>{
             { const f = faltaMsg([!formE.nombre.trim()&&"nombre", !formE.url.trim()&&"enlace (URL)"].filter(Boolean)); if (f) { avisar(f); return; } }
             upd("enlaces",[...enlaces,{id:uid(),...formE}]);
             setFormE({icono:"🔗",nombre:"",url:""});
-          }}>Agregar</button>
+          }}><span className="seg-ic"><Icon name="plus" size={15}/></span>Agregar</button>
         </div>
-        {enlaces.length>0&&(
-          <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
-            {enlaces.map(e=>(
-              <div key={e.id} style={{display:"flex",alignItems:"center",gap:6,background:t.hover,
-                borderRadius:9,padding:"6px 12px",border:`1.5px solid ${t.border}`}}>
-                <span style={{fontSize:16}}>{e.icono}</span>
-                <span style={{fontSize:12,fontWeight:500,color:t.text2}}>{e.nombre}</span>
-                <button onClick={()=>upd("enlaces",enlaces.filter(x=>x.id!==e.id))}
-                  style={{background:"none",border:"none",color:t.text4,cursor:"pointer",fontSize:14,padding:"0 2px",lineHeight:1}}>×</button>
+        {enlaces.length===0&&<div style={{textAlign:"center",color:t.text4,fontSize:13,padding:"10px 0"}}>Sin enlaces todavía.</div>}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(230px,1fr))",gap:8}}>
+          {enlaces.map(e=>{
+            let host=""; try { host=new URL(/^https?:\/\//i.test(e.url)?e.url:`https://${e.url}`).hostname.replace(/^www\./,""); } catch(_) {}
+            return (
+              <div key={e.id} className="hoy-row" style={{padding:"9px 8px 9px 12px",gap:10}}>
+                <span style={{fontSize:22,width:34,height:34,display:"grid",placeItems:"center",borderRadius:10,background:t.hover,flexShrink:0}}>{e.icono}</span>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontWeight:700,fontSize:13.5,color:t.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{e.nombre}</div>
+                  <div style={{fontSize:11.5,color:t.text4,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{host||e.url}</div>
+                </div>
+                <button className="icon-btn" aria-label={`Quitar ${e.nombre}`} title="Quitar" style={{width:30,height:30,color:"var(--danger-fg)"}} onClick={()=>upd("enlaces",enlaces.filter(x=>x.id!==e.id))}><Icon name="trash" size={14}/></button>
               </div>
-            ))}
-          </div>
-        )}
+            );
+          })}
+        </div>
       </div>
 
-      <div className="card" style={{border:"1.5px solid var(--danger-bg)"}}>
-        <div style={{fontWeight:700,fontSize:14,color:"var(--danger-fg)",marginBottom:5}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7}}><Icon name="alert" size={15}/></span>Zona de Peligro</div>
-        <div style={{fontSize:13,color:t.text3,marginBottom:10}}>Elimina todos los datos del ciclo {cicloActivo} (materias, notas, agenda, asistencia…). Los otros ciclos no se tocan.</div>
-        <button className="btn btn-danger" onClick={reset}>🗑 Resetear ciclo {cicloActivo}</button>
+      {/* ───────── Zona de peligro ───────── */}
+      <div className="card" style={{border:"1.5px solid var(--danger-bd)",background:"var(--danger-bg)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:8,fontWeight:800,fontSize:14,color:"var(--danger-fg)",marginBottom:4}}><Icon name="alert" size={16}/>Zona de peligro</div>
+        <div style={{fontSize:12.5,color:t.text2,marginBottom:12,lineHeight:1.5}}>Borra todos los datos del ciclo {cicloActivo} (materias, notas, agenda, asistencia…). Los demás ciclos no se tocan.</div>
+        <button className="btn btn-danger" onClick={reset}><span className="seg-ic"><Icon name="trash" size={15}/></span>Resetear ciclo {cicloActivo}</button>
       </div>
     </div>
   );
