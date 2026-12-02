@@ -18,8 +18,10 @@ const db        = getFirestore(fbApp);
 const gProvider = new GoogleAuthProvider();
 
 // Persistencia offline — guarda copia local para usar sin internet
+let persistenciaCaida = false;
 enableIndexedDbPersistence(db).catch(err => {
   if (err.code === "failed-precondition") {
+    persistenciaCaida = true;
     console.log("Offline: múltiples pestañas abiertas");
   } else if (err.code === "unimplemented") {
     console.log("Offline: navegador no soportado");
@@ -90,7 +92,7 @@ const avisar = (msg, ok) => {
     el.id = "et-toast"; el.setAttribute("role","alert"); el.textContent = msg;
     el.style.cssText = `position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 14px);transform:translateX(-50%);z-index:99999;width:max-content;background:${ok?'#047857':'#B91C1C'};color:#fff;padding:11px 18px;border-radius:12px;font:600 13.5px/1.35 'DM Sans',system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28);max-width:calc(100vw - 32px);text-align:center;`;
     document.body.appendChild(el);
-    setTimeout(()=>el.remove(), 3500);
+    setTimeout(()=>el.remove(), Math.max(3500, String(msg).length*70));
   } catch(e) {}
 };
 const fmtP = (v) => v==null ? "—" : (Number.isInteger(v*2) ? v.toFixed(1) : v.toFixed(2));
@@ -590,9 +592,31 @@ export default function App() {
     if (p.cycle) tareas.push(setDoc(doc(db, "usuarios", user.uid, "ciclos", p.cycle.anio), p.cycle.data));
     if (p.glob)  tareas.push(setDoc(doc(db, "usuarios", user.uid), p.glob, { merge: true }));
     return Promise.all(tareas)
-      .catch(e => console.error(e))
+      .catch(e => { console.error(e); avisar(`No se pudo guardar (${e?.code || "error"}). Revisá tu conexión.`); })
       .then(() => { if (!pend.current.cycle && !pend.current.glob) setSaving(false); });
   }, [user]);
+
+  // Confirma una escritura contra el servidor: avisa si tarda, si falla o si por fin se guardó
+  const confirmar = useCallback((promesa, okMsg, errMsg) => {
+    let tarda = false;
+    setSaving(true);
+    const aviso = setTimeout(() => {
+      tarda = true;
+      avisar(persistenciaCaida
+        ? "Todavía sin confirmar. Tenés EduTrack abierto en otra pestaña o ventana: cerrala y no recargues hasta que se guarde."
+        : "Todavía sin confirmar (¿poca señal?). No cierres ni recargues hasta que aparezca “guardado”.");
+    }, 6000);
+    promesa
+      .then(() => { clearTimeout(aviso); if (tarda) avisar(okMsg, true); })
+      .catch(e => { clearTimeout(aviso); console.error(e); avisar(`${errMsg} (${e?.code || "error"}). Se deshizo el cambio.`); })
+      .then(() => { if (!pend.current.cycle && !pend.current.glob) setSaving(false); });
+  }, []);
+
+  // Si otra pestaña tiene la app abierta, los cambios sin confirmar se pierden al recargar
+  useEffect(() => {
+    const t = setTimeout(() => { if (persistenciaCaida) avisar("EduTrack está abierto en otra pestaña o ventana. Cerrá la otra para que no se pierdan cambios al recargar."); }, 2500);
+    return () => clearTimeout(t);
+  }, []);
 
   const queue = useCallback((parte, payload) => {
     pend.current = { ...pend.current, [parte]: payload };
@@ -802,7 +826,7 @@ export default function App() {
     const batch = writeBatch(db);
     batch.set(doc(db, "usuarios", user.uid, "ciclos", anio), nuevo);
     batch.set(doc(db, "usuarios", user.uid), { ciclos: lista, cicloActivo: anio }, { merge: true });
-    batch.commit().catch(console.error);
+    confirmar(batch.commit(), `Ciclo ${anio} guardado ✓`, `No se pudo crear el ciclo ${anio}`);
     setCiclos(lista); setCicloActivo(anio);
     return null;
   };
@@ -813,7 +837,7 @@ export default function App() {
     const batch = writeBatch(db);
     batch.delete(doc(db, "usuarios", user.uid, "ciclos", anio));
     batch.set(doc(db, "usuarios", user.uid), { ciclos: lista }, { merge: true });
-    batch.commit().catch(console.error);
+    confirmar(batch.commit(), `Ciclo ${anio} eliminado ✓`, `No se pudo eliminar el ciclo ${anio}`);
     setCiclos(lista);
   };
 
