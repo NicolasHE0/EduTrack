@@ -127,6 +127,7 @@ const INIT = {
   ],
   diasEspeciales:[],
   objetivos:{},
+  recuperatorios:[],
   enlaces:[],
   config:{nombre:"Mi Escuela",alumno:"Estudiante",anio:"2026",motivacion:true,darkMode:false},
 };
@@ -134,7 +135,7 @@ const INIT = {
 // ── Ciclos lectivos ───────────────────────────────────────────────────────────
 // Cada ciclo (2026, 2027…) vive en su propio documento: usuarios/{uid}/ciclos/{año}
 // Lo global (config, enlaces, lista de ciclos y ciclo activo) vive en usuarios/{uid}
-const CICLO_KEYS  = ["materias","calificaciones","agenda","asistencia","asistenciaMateria","profesores","horario","trimestres","diasEspeciales","objetivos"];
+const CICLO_KEYS  = ["materias","calificaciones","agenda","asistencia","asistenciaMateria","profesores","horario","trimestres","diasEspeciales","objetivos","recuperatorios"];
 const GLOBAL_KEYS = ["config","enlaces"];
 const clone       = (x) => JSON.parse(JSON.stringify(x));
 const pickCiclo   = (d) => Object.fromEntries(CICLO_KEYS.map(k => [k, clone(d?.[k] ?? INIT[k])]));
@@ -633,6 +634,17 @@ export default function App() {
     return () => { document.removeEventListener("visibilitychange", alOcultar); window.removeEventListener("pagehide", flush); };
   }, [flush]);
 
+  // Esc cierra el modal abierto (el de más arriba), igual que tocar afuera
+  useEffect(() => {
+    const h = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const bgs = document.querySelectorAll(".modal-bg");
+      if (bgs.length) { e.preventDefault(); bgs[bgs.length-1].click(); }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
   // upd(clave, valor): las claves globales (config, enlaces) van al documento raíz;
   // todo lo demás se guarda en el ciclo activo.
   const upd = useCallback((key, val) => {
@@ -717,7 +729,7 @@ export default function App() {
 
   }, [user, data.agenda, data.materias, enviarNotif]);
 
-  const {materias,calificaciones,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores} = data;
+  const {materias,calificaciones,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,recuperatorios} = data;
   // Hasta que cargan los datos de la cuenta se usa la última preferencia guardada en este dispositivo
   const darkMode = cicloActivo ? !!config?.darkMode : darkPref;
   const tema = darkMode ? DARK : LIGHT;
@@ -727,29 +739,46 @@ export default function App() {
 
   const redondearMedio = (v) => Math.ceil(v * 2) / 2;
 
+  // Estado de un trimestre de una materia:
+  //  vacio | curso (trimestre abierto, promedio provisorio) | aprobado (>= 6)
+  //  ep (cerrado con < 6, sin recuperatorio aprobado) | recuperado (la nota del recuperatorio reemplaza al promedio)
+  const notasTri = useCallback((matId, t) => (calificaciones||[]).filter(c =>
+    c.materiaId===matId &&
+    c.valor!=="PENDIENTE" &&
+    !isNaN(Number(c.valor)) &&
+    c.valor?.trim() !== "" &&
+    (t===null||c.trimestre===t)
+  ).map(c=>Number(c.valor)), [calificaciones]);
+
+  const infoTri = useCallback((matId, t) => {
+    const mat = (materias||[]).find(m=>m.id===matId);
+    const recs = (recuperatorios||[]).filter(r=>r.materiaId===matId && r.trimestre===t)
+      .sort((a,b)=>(a.fecha||"").localeCompare(b.fecha||""));
+    if (mat?.escala === "literal") return {base:null, final:null, estado:"vacio", recs};
+    const ns = notasTri(matId, t);
+    const base = ns.length ? redondearMedio(ns.reduce((a,b)=>a+b,0)/ns.length) : null;
+    if (base === null) return {base, final:null, estado:"vacio", recs};
+    if (!(trimestres||[])[t-1]?.cerrado) return {base, final:base, estado:"curso", recs};
+    if (base >= 6) return {base, final:base, estado:"aprobado", recs};
+    const ok = recs.find(r=>Number(r.nota) >= 6);
+    return ok ? {base, final:Number(ok.nota), estado:"recuperado", recs} : {base, final:base, estado:"ep", recs};
+  }, [materias, recuperatorios, trimestres, notasTri]);
+
   const promedioMat = useCallback((matId, tri=null) => {
     const mat = (materias||[]).find(m=>m.id===matId);
     if (mat?.escala === "literal") return null;
-    const notasDe = (t) => (calificaciones||[]).filter(c =>
-      c.materiaId===matId &&
-      c.valor!=="PENDIENTE" &&
-      !isNaN(Number(c.valor)) &&
-      c.valor?.trim() !== "" &&
-      (t===null||c.trimestre===t)
-    ).map(c=>Number(c.valor));
-    const promTri = (t) => { const ns = notasDe(t); return ns.length ? redondearMedio(ns.reduce((a,b)=>a+b,0)/ns.length) : null; };
-    if (tri !== null) return promTri(tri);
-    // Anual: promedio de los promedios trimestrales (sin redondear)
-    const ps = [1,2,3].map(promTri).filter(v=>v!==null);
+    if (tri !== null) return infoTri(matId, tri).final;
+    // Anual: promedio de las notas finales de cada trimestre (sin redondear)
+    const ps = [1,2,3].map(t=>infoTri(matId,t).final).filter(v=>v!==null);
     if (ps.length) return ps.reduce((a,b)=>a+b,0)/ps.length;
-    const ns = notasDe(null);   // notas sin trimestre asignado (datos viejos)
+    const ns = notasTri(matId, null);   // notas sin trimestre asignado (datos viejos)
     return ns.length ? ns.reduce((a,b)=>a+b,0)/ns.length : null;
-  }, [calificaciones, materias]);
+  }, [materias, infoTri, notasTri]);
 
   const promedioGeneral = useMemo(() => {
     const ps = (materias||[]).map(m=>promedioMat(m.id)).filter(v=>v!==null);
     return ps.length ? (ps.reduce((a,b)=>a+b,0)/ps.length).toFixed(2) : "—";
-  }, [calificaciones,materias,promedioMat]);
+  }, [materias,promedioMat]);
 
   const colMat = useCallback(id => (materias||[]).find(m=>m.id===id)?.color||"#94A3B8", [materias]);
   const nomMat = useCallback(id => (materias||[]).find(m=>m.id===id)?.nombre||"—", [materias]);
@@ -875,6 +904,7 @@ export default function App() {
     {id:"dashboard",icon:"dashboard",label:"Resumen"},
     {id:"materias",icon:"book",label:"Materias"},
     {id:"calificaciones",icon:"chart",label:"Calificaciones"},
+    {id:"promedios",icon:"award",label:"Promedios"},
     {id:"agenda",icon:"calendar",label:"Agenda"},
     {id:"asistencia",icon:"userCheck",label:"Asistencia"},
     {id:"profesores",icon:"users",label:"Profesores"},
@@ -892,7 +922,7 @@ export default function App() {
   ];
   const go = id => { setTab(id); setSideOpen(false); };
   const curPage = PAGES.find(p=>p.id===tab);
-  const sp = {materias,calificaciones,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,upd,promedioMat,colMat,nomMat,tema};
+  const sp = {materias,calificaciones,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,recuperatorios,upd,promedioMat,infoTri,colMat,nomMat,tema};
 
   const hoyAnio      = Number(anioActual());
   const cicloVigente = ciclos.includes(anioActual()) ? anioActual() : ciclos[ciclos.length - 1];
@@ -967,7 +997,8 @@ export default function App() {
             {tab==="hoy"            && <Hoy {...sp} go={go}/>}
             {tab==="dashboard"      && <Dashboard      {...sp} promedioGeneral={promedioGeneral}/>}
             {tab==="materias"       && <Materias        materias={materias} calificaciones={calificaciones} agenda={agenda} trimestres={trimestres} upd={v=>upd("materias",v)} promedioMat={promedioMat} colMat={colMat} nomMat={nomMat} tema={tema}/>}
-            {tab==="calificaciones" && <Calificaciones  {...sp}/>}
+            {tab==="calificaciones" && <Calificaciones  {...sp} go={go}/>}
+            {tab==="promedios"      && <Promedios       {...sp} go={go}/>}
             {tab==="agenda"         && <Agenda          {...sp}/>}
             {tab==="asistencia"     && <Asistencia      materias={materias} asistencia={asistencia} asistenciaMateria={asistenciaMateria} upd={upd} tema={tema}/>}
             {tab==="profesores"     && <Profesores      {...sp}/>}
@@ -1666,9 +1697,195 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// PROMEDIOS — estado por trimestre, E.P. ("en proceso") y recuperatorios
+// ════════════════════════════════════════════════════════════════════════════
+function Promedios({materias,trimestres:triRaw,recuperatorios:recRaw,upd,infoTri,promedioMat,colMat,nomMat,go,tema:t}) {
+  const trimestres = triRaw || INIT.trimestres;
+  const recs       = recRaw || [];
+  const [abiertos, setAbiertos] = useState({});
+  const [modal,    setModal]    = useState(null);   // {id, materiaId, trimestre, fecha, nota, temas, obs}
+  const [intento,  setIntento]  = useState(false);
+
+  const fmtT = v => v==null ? "—" : Number.isInteger(v) ? String(v) : Number.isInteger(v*2) ? v.toFixed(1) : v.toFixed(2);
+  const chipS = (bg,fg,extra) => ({display:"inline-block",minWidth:54,textAlign:"center",padding:"5px 11px",borderRadius:9,fontWeight:800,fontSize:14,fontFamily:"'DM Mono',monospace",background:bg,color:fg,whiteSpace:"nowrap",...extra});
+  const chipNota = v => v>=6 ? chipS("var(--ok-bg)","var(--ok-fg)") : chipS("var(--danger-bg)","var(--danger-fg)");
+  const lblS = {fontWeight:700,color:t.text3};
+
+  const abrirModal = (materiaId, trimestre, r) => {
+    setIntento(false);
+    setModal(r ? {id:r.id,materiaId,trimestre,fecha:r.fecha||today(),nota:r.nota||"",temas:r.temas||"",obs:r.obs||""}
+               : {id:null,materiaId,trimestre,fecha:today(),nota:"",temas:"",obs:""});
+  };
+  const cerrarModal = () => { setModal(null); setIntento(false); };
+
+  const guardar = () => {
+    const nota = String(modal.nota||"").trim().replace(",",".");
+    const n = Number(nota);
+    if (!modal.fecha && (nota===""||isNaN(n))) { setIntento(true); avisar("Falta completar: fecha, nota"); return; }
+    if (!modal.fecha) { setIntento(true); avisar("Falta completar: fecha"); return; }
+    if (nota==="") { setIntento(true); avisar("Falta completar: nota"); return; }
+    if (isNaN(n) || n<1 || n>10) { setIntento(true); avisar("La nota tiene que ser un número de 1 a 10"); return; }
+    const reg = {id:modal.id||uid(),materiaId:modal.materiaId,trimestre:modal.trimestre,fecha:modal.fecha,nota:String(n),temas:modal.temas.trim(),obs:modal.obs.trim()};
+    upd("recuperatorios", modal.id ? recs.map(r=>r.id===modal.id?reg:r) : [...recs, reg]);
+    setAbiertos(a=>({...a,[`${modal.materiaId}_${modal.trimestre}`]:true}));
+    cerrarModal();
+    avisar(n>=6 ? `¡Recuperado! ${nomMat(reg.materiaId)} pasa de E.P. a ${fmtT(n)}` : "Recuperatorio guardado. Sigue en E.P. hasta llegar a 6", n>=6);
+  };
+  const borrar = (r) => {
+    if (!window.confirm("¿Eliminar este recuperatorio?")) return;
+    upd("recuperatorios", recs.filter(x=>x.id!==r.id));
+  };
+
+  // Resumen general
+  const filas = (materias||[]).map(m=>({m, lit:m.escala==="literal", anual:m.escala==="literal"?null:promedioMat(m.id), its:[3,2,1].map(n=>({n,it:infoTri(m.id,n)}))}));
+  const anuales = filas.map(f=>f.anual).filter(v=>v!==null);
+  const general = anuales.length ? anuales.reduce((a,b)=>a+b,0)/anuales.length : null;
+  const totalEP = filas.reduce((a,f)=>a+f.its.filter(x=>x.it.estado==="ep").length,0);
+  const totalRec = filas.reduce((a,f)=>a+f.its.filter(x=>x.it.estado==="recuperado").length,0);
+
+  const matM = modal ? (materias||[]).find(m=>m.id===modal.materiaId) : null;
+
+  return (
+    <div>
+      <div className="sec-title"><span className="sec-ic"><Icon name="award" size={19}/></span>Promedios</div>
+      <div className="sec-sub">El promedio de cada trimestre, como en la plataforma del colegio. Al cerrar un trimestre, las materias con menos de 6 pasan a E.P. hasta que registres un recuperatorio aprobado.</div>
+
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:14}}>
+        {general!==null&&<span className="chip" style={{background:t.hover,color:t.text,fontSize:12.5,padding:"5px 12px"}}>Promedio general <strong style={{fontFamily:"'DM Mono',monospace"}}>{fmtT(general)}</strong></span>}
+        {totalEP>0&&<span className="chip" style={{background:"var(--danger-bg)",color:"var(--danger-fg)",fontSize:12.5,padding:"5px 12px"}}>{totalEP} {totalEP===1?"trimestre en E.P.":"trimestres en E.P."}</span>}
+        {totalRec>0&&<span className="chip" style={{background:"var(--ok-bg)",color:"var(--ok-fg)",fontSize:12.5,padding:"5px 12px"}}>{totalRec} {totalRec===1?"recuperado":"recuperados"}</span>}
+        <span style={{flex:1}}/>
+        {[0,1,2].map(i=>(
+          <span key={i} className="chip" style={{background:trimestres[i]?.cerrado?"var(--warn-bg)":t.hover,color:trimestres[i]?.cerrado?"var(--warn-fg)":t.text3}}>
+            {i+1}° {trimestres[i]?.cerrado?"cerrado":"abierto"}
+          </span>
+        ))}
+        {go&&<button className="btn btn-ghost" style={{padding:"5px 12px",fontSize:12}} onClick={()=>go("calificaciones")}>Cerrar trimestre en Calificaciones</button>}
+      </div>
+
+      {filas.length===0&&<div className="card" style={{textAlign:"center",color:t.text4}}>Todavía no hay materias.</div>}
+
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(300px,1fr))",gap:14,alignItems:"start"}}>
+        {filas.map(({m,lit,anual,its})=>(
+          <div key={m.id} className="card" style={{padding:0,overflow:"hidden"}}>
+            <div style={{padding:"14px 18px",background:t.hover,borderLeft:`5px solid ${m.color}`,fontWeight:800,fontSize:15,color:t.text}}>{m.nombre}</div>
+
+            {lit ? (
+              <div style={{padding:"14px 18px",fontSize:12.5,color:t.text3}}>Escala literal: esta materia no tiene promedio numérico.</div>
+            ) : (<>
+              <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,padding:"12px 18px",borderTop:`1px solid ${t.border}`}}>
+                <div>
+                  <div style={{...lblS,fontSize:14}}>Promedio anual</div>
+                  {its.some(x=>x.it.estado==="ep")&&<div style={{fontSize:11,color:"var(--danger-fg)",marginTop:2,fontWeight:600}}>Incluye un trimestre en E.P.</div>}
+                </div>
+                {anual!==null ? <span style={chipNota(anual)}>{fmtT(anual)}</span> : <span style={{color:t.text4}}>—</span>}
+              </div>
+
+              {its.map(({n,it})=>{
+                const key = `${m.id}_${n}`;
+                return (
+                  <div key={n} style={{padding:"12px 18px",borderTop:`1px solid ${t.border}`}}>
+                    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
+                      <div style={{fontSize:14,color:t.text3,fontWeight:500}}>
+                        {TRI_LBL[n-1]}
+                        {it.estado==="curso"&&<span style={{fontSize:10.5,marginLeft:7,color:it.base<6?"var(--warn-fg)":t.text4,fontWeight:700}}>{it.base<6?"en riesgo":"en curso"}</span>}
+                      </div>
+                      <div style={{display:"flex",alignItems:"center",gap:8}}>
+                        {it.estado==="vacio"&&<span style={{color:t.text4}}>—</span>}
+                        {it.estado==="curso"&&<span style={chipS(t.hover,it.base<6?"var(--warn-fg)":t.text2,{border:`1.5px dashed ${t.border2}`})} title="Provisorio: el trimestre sigue abierto">{fmtT(it.base)}</span>}
+                        {it.estado==="aprobado"&&<span style={chipNota(it.base)}>{fmtT(it.base)}</span>}
+                        {it.estado==="ep"&&<>
+                          <span style={{fontSize:11,color:t.text4}}>prom. {fmtT(it.base)}</span>
+                          <span style={chipS("var(--danger-bg)","var(--danger-fg)")}>E.P.</span>
+                        </>}
+                        {it.estado==="recuperado"&&<>
+                          <span style={chipS(t.hover,t.text3)}>E.P.</span>
+                          <span style={{color:t.text4}}>→</span>
+                          <span style={chipNota(it.final)}>{fmtT(it.final)}</span>
+                        </>}
+                      </div>
+                    </div>
+
+                    {it.estado==="ep"&&(
+                      <button className="btn btn-primary" style={{marginTop:10,fontSize:12.5,padding:"7px 14px"}} onClick={()=>abrirModal(m.id,n)}>
+                        <span className="seg-ic"><Icon name="plus" size={14}/></span>Registrar recuperatorio
+                      </button>
+                    )}
+                    {it.recs.length>0&&(it.estado==="ep"||it.estado==="recuperado")&&(
+                      <button style={{background:"none",border:"none",cursor:"pointer",padding:"8px 0 0",display:"block",color:"var(--accent)",fontSize:13,fontWeight:700}}
+                        onClick={()=>setAbiertos(a=>({...a,[key]:!a[key]}))}>
+                        {abiertos[key]?"▾":"▸"} Ver detalle de recuperatorio ({it.recs.length})
+                      </button>
+                    )}
+                    {abiertos[key]&&it.recs.map(r=>(
+                      <div key={r.id} style={{borderLeft:"4px solid var(--violet-fg)",background:t.hover,borderRadius:10,padding:"10px 12px 10px 14px",marginTop:8,fontSize:13,color:t.text2,lineHeight:1.6}}>
+                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8}}>
+                          <div style={{minWidth:0}}>
+                            <div><span style={lblS}>Fecha:</span> {r.fecha?fmtFull(r.fecha):"—"}</div>
+                            <div><span style={lblS}>Nota:</span> <strong style={{color:Number(r.nota)>=6?"var(--ok-fg)":"var(--danger-fg)"}}>{r.nota}</strong> <span style={{fontSize:11,color:t.text4}}>{Number(r.nota)>=6?"· aprobado":"· sigue E.P."}</span></div>
+                            <div style={{whiteSpace:"pre-wrap"}}><span style={lblS}>Temas evaluados:</span> {r.temas||"sin detalle"}</div>
+                            {r.obs&&<div style={{whiteSpace:"pre-wrap"}}><span style={lblS}>Observaciones:</span> {r.obs}</div>}
+                          </div>
+                          <div style={{display:"flex",flexShrink:0}}>
+                            <button className="icon-btn" aria-label="Editar recuperatorio" style={{width:30,height:30}} onClick={()=>abrirModal(m.id,n,r)}><Icon name="edit" size={14}/></button>
+                            <button className="icon-btn" aria-label="Eliminar recuperatorio" style={{width:30,height:30,color:"var(--danger-fg)"}} onClick={()=>borrar(r)}><Icon name="trash" size={14}/></button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </>)}
+          </div>
+        ))}
+      </div>
+
+      {modal&&(
+        <div className="modal-bg" onClick={cerrarModal}>
+          <div className="modal" style={{maxWidth:420}} onClick={e=>e.stopPropagation()}
+            onKeyDown={e=>{ if (e.key==="Enter" && (e.target.tagName==="INPUT" || e.ctrlKey || e.metaKey)) { e.preventDefault(); guardar(); } }}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4}}>
+              <div style={{fontWeight:800,fontSize:16,color:t.text}}>{modal.id?"Editar":"Registrar"} recuperatorio</div>
+              <button className="icon-btn" aria-label="Cerrar" onClick={cerrarModal}><Icon name="x" size={16}/></button>
+            </div>
+            <div style={{fontSize:12.5,color:t.text3,marginBottom:14}}>{matM?.nombre} · {TRI_LBL[modal.trimestre-1]}</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <div>
+                <div className="lbl">Fecha</div>
+                <input type="date" className={`inp${intento&&!modal.fecha?" err":""}`} value={modal.fecha} onChange={e=>setModal(f=>({...f,fecha:e.target.value}))}/>
+              </div>
+              <div>
+                <div className="lbl">Nota</div>
+                <input className={`inp${intento&&(String(modal.nota).trim()===""||isNaN(Number(String(modal.nota).replace(",","."))))?" err":""}`} inputMode="decimal" autoFocus placeholder="Ej: 6"
+                  value={modal.nota} onChange={e=>setModal(f=>({...f,nota:e.target.value}))}
+                  style={{fontSize:20,fontWeight:700,textAlign:"center",fontFamily:"'DM Mono',monospace"}}/>
+              </div>
+              <div style={{gridColumn:"1/-1"}}>
+                <div className="lbl">Temas evaluados</div>
+                <textarea className="inp" rows={3} style={{resize:"vertical",fontFamily:"inherit"}} value={modal.temas} onChange={e=>setModal(f=>({...f,temas:e.target.value}))} placeholder="Qué entró en el recuperatorio"/>
+              </div>
+              <div style={{gridColumn:"1/-1"}}>
+                <div className="lbl">Observaciones</div>
+                <textarea className="inp" rows={2} style={{resize:"vertical",fontFamily:"inherit"}} value={modal.obs} onChange={e=>setModal(f=>({...f,obs:e.target.value}))} placeholder="Opcional"/>
+              </div>
+            </div>
+            <div style={{display:"flex",gap:8,marginTop:14,alignItems:"center"}}>
+              <button className="btn btn-primary" style={{flex:1}} onClick={guardar}>{modal.id?"Guardar cambios":"Guardar recuperatorio"}</button>
+              <button className="btn btn-ghost" onClick={cerrarModal}>Cancelar</button>
+            </div>
+            <div className="only-desk" style={{fontSize:11,color:t.text4,marginTop:10,textAlign:"center"}}>Enter guarda · Esc cierra</div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // CALIFICACIONES — con edición y fecha
 // ════════════════════════════════════════════════════════════════════════════
-function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objetivos:objRaw,agenda:agendaRaw,upd,promedioMat,colMat,nomMat,tema:t}) {
+function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objetivos:objRaw,agenda:agendaRaw,upd,promedioMat,colMat,nomMat,go,tema:t}) {
   const calificaciones = calsRaw || [];
   const trimestres     = triRaw  || INIT.trimestres;
   const objetivos      = objRaw  || {};
@@ -1781,6 +1998,8 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
     if (!window.confirm(`¿Cerrar ${TRI_LBL[tri-1]}?`)) return;
     const ps={}; (materias||[]).forEach(m=>{const v=promedioMat(m.id,tri);if(v)ps[m.id]=v.toFixed(2);});
     const nt=[...trimestres]; nt[tri-1]={...nt[tri-1],cerrado:true,promedios:ps}; upd("trimestres",nt);
+    const nEP=(materias||[]).filter(m=>{const v=promedioMat(m.id,tri);return v!==null&&v<6;}).length;
+    avisar(nEP?`Trimestre cerrado. ${nEP===1?"1 materia queda":nEP+" materias quedan"} en E.P. (mirá la pestaña Promedios).`:"Trimestre cerrado. ¡Ninguna materia en E.P.!", !nEP);
   };
   const abrir=()=>{
     if (!window.confirm("¿Reabrir el trimestre?")) return;
@@ -1980,7 +2199,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
             🔒 TRIMESTRE CERRADO — PROMEDIO FINAL:&nbsp;
             {(materias||[]).map(m=>trI.promedios?.[m.id]&&<span key={m.id} style={{marginRight:8}}>{m.nombre.substring(0,7)}: <strong>{trI.promedios[m.id]}</strong></span>)}
           </div>
-          <button className="btn btn-ghost" style={{fontSize:12}} onClick={abrir}>🔓 Reabrir</button>
+          <div style={{display:"flex",gap:6}}>{go&&<button className="btn btn-ghost" style={{fontSize:12}} onClick={()=>go("promedios")}>Ver Promedios</button>}<button className="btn btn-ghost" style={{fontSize:12}} onClick={abrir}>🔓 Reabrir</button></div>
         </div>
       )}
 
@@ -4144,7 +4363,7 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
 // INFORMES
 // ════════════════════════════════════════════════════════════════════════════
 
-function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,promedioMat,promedioGeneral,colMat,nomMat,tema:t}) {
+function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,promedioMat,infoTri,promedioGeneral,colMat,nomMat,tema:t}) {
   const calificaciones = calsRaw || [];
   const trimestres     = triRaw  || INIT.trimestres;
 
@@ -4191,13 +4410,21 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
 
     const resumenRows = mats.map(m => {
       const v = promedioMat(m.id, anual?null:tri);
-      const triCells = anual ? [1,2,3].map(t2 => { const x = promedioMat(m.id,t2); return `<td class="c" style="color:${colN(x)};font-weight:700">${x!==null?x.toFixed(1):"—"}</td>`; }).join("") : "";
+      const triCells = anual ? [1,2,3].map(t2 => { const x = promedioMat(m.id,t2); const it = infoTri(m.id,t2);
+        if (it.estado==="ep") return `<td class="c" style="color:#B91C1C;font-weight:700">E.P.</td>`;
+        if (it.estado==="recuperado") return `<td class="c" style="color:${colN(x)};font-weight:700">E.P. → ${x.toFixed(1)}</td>`;
+        return `<td class="c" style="color:${colN(x)};font-weight:700">${x!==null?x.toFixed(1):"—"}</td>`; }).join("") : "";
+      const itT = anual ? null : infoTri(m.id,tri);
+      const celdaV = v===null ? '<span class="muted">—</span>'
+        : itT?.estado==="ep" ? pill("E.P.","#B91C1C","#FEE2E2")
+        : itT?.estado==="recuperado" ? pill(`E.P. → ${fmtP(v)}`,colN(v),bgN(v))
+        : pill(fmtP(v),colN(v),bgN(v));
       const n = calsFiltradas.filter(c => c.materiaId === m.id).length;
       return `<tr>
         <td><span class="dot" style="background:${m.color}"></span>${esc(m.nombre)}</td>
         <td class="c muted">${n}</td>
         ${triCells}
-        <td class="c">${v!==null?pill(fmtP(v),colN(v),bgN(v)):'<span class="muted">—</span>'}</td>
+        <td class="c">${celdaV}</td>
       </tr>`;
     }).join("");
 
@@ -4351,17 +4578,17 @@ function Informes({materias,calificaciones:calsRaw,trimestres:triRaw,config,prom
                   {tipo==="anual"&&(
                     <div style={{display:"flex",gap:8}}>
                       {[1,2,3].map(t2=>{
-                        const vt=promedioMat(m.id,t2);
+                        const vt=promedioMat(m.id,t2); const it2=infoTri(m.id,t2);
                         return (
                           <span key={t2} style={{fontSize:10,color:t.text4,fontFamily:"'DM Mono',monospace"}}>
-                            {["1°T","2°T","3°T"][t2-1]}: <strong style={{color:vt?vt>=7?"var(--ok-fg)":vt>=6?"var(--warn-fg)":"var(--danger-fg)":t.text4}}>{vt?vt.toFixed(1):"—"}</strong>
+                            {["1°T","2°T","3°T"][t2-1]}: <strong style={{color:it2.estado==="ep"?"var(--danger-fg)":vt?vt>=7?"var(--ok-fg)":vt>=6?"var(--warn-fg)":"var(--danger-fg)":t.text4}}>{it2.estado==="ep"?"E.P.":it2.estado==="recuperado"?`E.P.→${vt.toFixed(1)}`:vt?vt.toFixed(1):"—"}</strong>
                           </span>
                         );
                       })}
                     </div>
                   )}
                   <span style={{fontSize:14,fontWeight:800,fontFamily:"'DM Mono',monospace",color:v?v>=7?"var(--ok-fg)":v>=6?"var(--warn-fg)":"var(--danger-fg)":t.text4}}>
-                    {v?fmtP(v):"—"}
+                    {tipo!=="anual"&&infoTri(m.id,tri).estado==="ep"?"E.P.":v?fmtP(v):"—"}
                   </span>
                   <span style={{fontSize:10,color:t.text4}}>({calsM.length} nota{calsM.length!==1?"s":""})</span>
                 </div>
