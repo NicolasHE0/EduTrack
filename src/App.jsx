@@ -521,6 +521,7 @@ export default function App() {
   const [cycle,        setCycle]        = useState(CICLO_VACIO);                            // datos del ciclo activo
   const [cycleReady,   setCycleReady]   = useState(false);
   const [saving,       setSaving]       = useState(false);
+  const [online,       setOnline]       = useState(typeof navigator === "undefined" ? true : navigator.onLine);
   const [tab,          setTab]          = useState("hoy");
   const [sideOpen,     setSideOpen]     = useState(false);
   const [darkPref]                      = useState(() => { try { return localStorage.getItem("et_dark") === "1"; } catch(_) { return false; } });
@@ -603,7 +604,9 @@ export default function App() {
     setSaving(true);
     const aviso = setTimeout(() => {
       tarda = true;
-      avisar(persistenciaCaida
+      avisar(!navigator.onLine
+        ? "Sin conexión: el cambio quedó en el dispositivo y se enviará cuando vuelva internet. No borres los datos del navegador hasta entonces."
+        : persistenciaCaida
         ? "Todavía sin confirmar. Tenés EduTrack abierto en otra pestaña o ventana: cerrala y no recargues hasta que se guarde."
         : "Todavía sin confirmar (¿poca señal?). No cierres ni recargues hasta que aparezca “guardado”.");
     }, 6000);
@@ -643,6 +646,21 @@ export default function App() {
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  // Conexión: avisa al perder/recuperar internet
+  useEffect(() => {
+    const on  = () => { setOnline(true);  avisar("Volvió la conexión. Se sincronizan tus cambios.", true); };
+    const off = () => { setOnline(false); avisar("Sin conexión. Podés seguir usando la app: se guarda en el dispositivo y se sincroniza al volver."); };
+    window.addEventListener("online", on); window.addEventListener("offline", off);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
+  }, []);
+
+  // Service worker: guarda la app en el dispositivo para que abra sin conexión (solo en la versión publicada)
+  useEffect(() => {
+    if (import.meta.env?.PROD && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(e => console.warn("Service worker:", e));
+    }
   }, []);
 
   // upd(clave, valor): las claves globales (config, enlaces) van al documento raíz;
@@ -959,12 +977,12 @@ export default function App() {
         ))}
 
         <div className="side-foot">
-          {saving&&<div className="saving-row"><span className="saving-dot"/>Guardando…</div>}
+          {!online ? <div className="saving-row" style={{color:"var(--warn-fg)"}}><Icon name="cloud" size={12}/>Sin conexión</div> : saving&&<div className="saving-row"><span className="saving-dot"/>Guardando…</div>}
           <div className="user-card">
             <Avatar user={user} size={32}/>
             <div style={{flex:1,minWidth:0}}>
               <div className="user-name">{user.displayName?.split(" ")[0] || "Usuario"}</div>
-              <div className="user-sub"><Icon name="cloud" size={11}/> Sincronizado</div>
+              <div className="user-sub"><Icon name="cloud" size={11}/> {online?"Sincronizado":"Sin conexión"}</div>
             </div>
             <button className="icon-btn" title={darkMode?"Modo claro":"Modo oscuro"} aria-label="Cambiar tema" onClick={toggleDark}><Icon name={darkMode?"sun":"moon"} size={16}/></button>
             <button className="icon-btn" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={logout}><Icon name="logout" size={16}/></button>
@@ -977,7 +995,7 @@ export default function App() {
         <button className="icon-btn" aria-label="Menú" onClick={()=>setSideOpen(s=>!s)}><Icon name="menu" size={20}/></button>
         <span className="topbar-title"><Icon name={curPage?.icon} size={17}/> {curPage?.label}</span>
         <span className="topbar-ciclo">{cicloActivo}</span>
-        {saving&&<span className="saving-dot"/>}
+        {!online ? <span className="chip" style={{background:"var(--warn-bg)",color:"var(--warn-fg)",fontSize:11}}>Sin conexión</span> : saving&&<span className="saving-dot"/>}
         <button className="icon-btn" aria-label="Cambiar tema" onClick={toggleDark}><Icon name={darkMode?"sun":"moon"} size={18}/></button>
         <Avatar user={user} size={30} onClick={()=>setSideOpen(true)}/>
       </header>
