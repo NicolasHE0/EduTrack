@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef, memo } from "react";
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from "firebase/auth";
 import { getFirestore, doc, setDoc, writeBatch, onSnapshot, enableIndexedDbPersistence } from "firebase/firestore";
+import Archivo from "./Archivo.jsx";
 
 // ── Firebase ──────────────────────────────────────────────────────────────────
 const firebaseConfig = {
@@ -134,9 +135,9 @@ const INIT = {
 
 // ── Ciclos lectivos ───────────────────────────────────────────────────────────
 // Cada ciclo (2026, 2027…) vive en su propio documento: usuarios/{uid}/ciclos/{año}
-// Lo global (config, enlaces, lista de ciclos y ciclo activo) vive en usuarios/{uid}
+// Lo global (config, enlaces, bultos del archivo, lista de ciclos y ciclo activo) vive en usuarios/{uid}
 const CICLO_KEYS  = ["materias","calificaciones","agenda","asistencia","asistenciaMateria","profesores","horario","trimestres","diasEspeciales","objetivos","recuperatorios"];
-const GLOBAL_KEYS = ["config","enlaces"];
+const GLOBAL_KEYS = ["config","enlaces","bultos"];
 const clone       = (x) => JSON.parse(JSON.stringify(x));
 const pickCiclo   = (d) => Object.fromEntries(CICLO_KEYS.map(k => [k, clone(d?.[k] ?? INIT[k])]));
 const CICLO_VACIO = pickCiclo({});
@@ -533,20 +534,22 @@ export default function App() {
   const [user,         setUser]         = useState(null);
   const [authLoading,  setAuthLoading]  = useState(true);
   const [loginLoading, setLoginLoading] = useState(false);
-  const [glob,         setGlob]         = useState({ config: INIT.config, enlaces: [] });   // datos globales
+  const [glob,         setGlob]         = useState({ config: INIT.config, enlaces: [], bultos: [] });   // datos globales
   const [ciclos,       setCiclos]       = useState([]);                                     // ["2026","2027"]
   const [cicloActivo,  setCicloActivo]  = useState(null);
   const [cycle,        setCycle]        = useState(CICLO_VACIO);                            // datos del ciclo activo
   const [cycleReady,   setCycleReady]   = useState(false);
   const [saving,       setSaving]       = useState(false);
   const [online,       setOnline]       = useState(typeof navigator === "undefined" ? true : navigator.onLine);
-  const [tab,          setTab]          = useState("hoy");
+  // Si se entra escaneando una etiqueta (?bulto=…) se abre directo su ficha en Archivo
+  const [bultoAbierto, setBultoAbierto] = useState(() => new URLSearchParams(window.location.search).get("bulto"));
+  const [tab,          setTab]          = useState(bultoAbierto ? "archivo" : "hoy");
   const [sideOpen,     setSideOpen]     = useState(false);
   const [darkPref]                      = useState(() => { try { return localStorage.getItem("et_dark") === "1"; } catch(_) { return false; } });
 
   // Refs: última versión de los datos + escrituras pendientes (guardado con debounce)
   const cycleRef = useRef(CICLO_VACIO);
-  const globRef  = useRef({ config: INIT.config, enlaces: [] });
+  const globRef  = useRef({ config: INIT.config, enlaces: [], bultos: [] });
   const pend     = useRef({});        // { cycle: {anio, data}, glob: {...} }
   const timer    = useRef(null);
   const migrando = useRef(false);
@@ -559,6 +562,11 @@ export default function App() {
     getRedirectResult(auth).then(result => {
       if (result?.user) setUser(result.user);
     }).catch(() => {}); // ignorar errores silenciosamente
+  }, []);
+
+  // Quita ?bulto=… de la dirección para que al recargar no vuelva a abrir la ficha
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("bulto")) window.history.replaceState(null, "", window.location.pathname);
   }, []);
 
   // Documento raíz: lista de ciclos, ciclo activo, configuración y enlaces
@@ -580,7 +588,7 @@ export default function App() {
       setCiclos(lista);
       setCicloActivo(lista.includes(d.cicloActivo) ? d.cicloActivo : lista[lista.length - 1]);
       if (!pend.current.glob) {
-        const g = { config: { ...INIT.config, ...(d.config || {}) }, enlaces: d.enlaces || [] };
+        const g = { config: { ...INIT.config, ...(d.config || {}) }, enlaces: d.enlaces || [], bultos: d.bultos || [] };
         globRef.current = g; setGlob(g);
       }
     }, err => console.error(err));
@@ -972,6 +980,7 @@ export default function App() {
     {id:"horario",icon:"clock",label:"Horario"},
     {id:"estadisticas",icon:"trending",label:"Estadísticas"},
     {id:"informes",icon:"file",label:"Informes"},
+    {id:"archivo",icon:"folder",label:"Archivo"},
     {id:"configuracion",icon:"sliders",label:"Configuración"},
   ];
   const BOT = [
@@ -1093,6 +1102,8 @@ export default function App() {
             {tab==="horario"        && <Horario         {...sp}/>}
             {tab==="estadisticas"   && <Estadisticas    {...sp} promedioGeneral={promedioGeneral} calificaciones={calificaciones} config={config}/>}
             {tab==="informes"       && <Informes        {...sp} promedioGeneral={promedioGeneral} />}
+            {tab==="archivo"        && <Archivo bultos={glob.bultos} materias={materias} cicloActivo={cicloActivo} upd={upd}
+                                          abierto={bultoAbierto} setAbierto={setBultoAbierto} tema={tema} Icon={Icon} avisar={avisar}/>}
             {tab==="configuracion"  && <Configuracion   {...sp} user={user} conectarCalendar={conectarCalendar}
                                           ciclos={ciclos} cicloActivo={cicloActivo}
                                           onCambiar={cambiarCiclo} onCrear={crearCiclo} onEliminar={eliminarCiclo} onReset={resetCiclo}/>}
