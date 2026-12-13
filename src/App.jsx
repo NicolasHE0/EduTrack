@@ -109,7 +109,7 @@ const COLORES    = ["#3B82F6","#10B981","#F59E0B","#EF4444","#8B5CF6","#EC4899",
 const MOTIVATIONS= ["El esfuerzo de hoy es el éxito de mañana.","Cada página que estudiás te acerca a tu meta.","La constancia vence al talento cuando el talento no es constante.","No se trata de ser el mejor, sino de ser mejor que ayer.","Estudiar es invertir en la única cosa que nadie puede quitarte."];
 const DIAS       = ["Lunes","Martes","Miércoles","Jueves","Viernes"];
 const HORAS      = ["7:15","8:00","8:45","9:30","10:15","11:00","11:30","12:15","13:00","13:45","14:30","15:15","16:00","16:45","17:30"];
-const TIPOS_EVAL = ["Escrita","Oral","Práctica","Conceptual","Desempeño Global","Trabajo Práctico"];
+const TIPOS_EVAL = ["Escrita","Oral","Práctica","Conceptual","Desempeño Global","TP"];
 const TRI_LBL    = ["1° Trimestre","2° Trimestre","3° Trimestre"];
 
 const INIT = {
@@ -787,7 +787,10 @@ export default function App() {
 
   }, [user, data.agenda, data.materias, enviarNotif]);
 
-  const {materias,calificaciones,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,recuperatorios} = data;
+  const {materias,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,recuperatorios} = data;
+  // "Trabajo Práctico" y "TP" son lo mismo: se unifican como "TP" (también en notas ya guardadas)
+  const calificaciones = useMemo(() => (data.calificaciones||[]).map(c =>
+    /^trabajos?\s+pr[aá]cticos?$/i.test((c.tipo||"").trim()) ? {...c, tipo:"TP"} : c), [data.calificaciones]);
   // Hasta que cargan los datos de la cuenta se usa la última preferencia guardada en este dispositivo
   const darkMode = cicloActivo ? !!config?.darkMode : darkPref;
   const tema = darkMode ? DARK : LIGHT;
