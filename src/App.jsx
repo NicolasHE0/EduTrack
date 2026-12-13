@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, memo } from "react";
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from "firebase/auth";
 import { getFirestore, doc, setDoc, writeBatch, onSnapshot, enableIndexedDbPersistence } from "firebase/firestore";
@@ -400,6 +400,13 @@ button.hoy-check:hover,button.hoy-check:active{border-color:var(--ok-fg);color:v
 .ag-date b{display:block;font-size:13px;font-weight:800;line-height:1.2;}
 .ag-date span{display:block;font-size:10.5px;opacity:.8;margin-top:1px;white-space:nowrap;}
 .ag-bot{display:flex;align-items:center;gap:8px;margin-top:11px;padding-top:10px;border-top:1px dashed ${t.border};flex-wrap:wrap;}
+.ag-check{display:inline-flex;align-items:center;gap:8px;background:transparent;border:none;padding:4px 6px 4px 0;font-family:inherit;font-size:13px;font-weight:600;color:${t.text3};cursor:pointer;min-height:34px;}
+.ag-box{width:22px;height:22px;border-radius:7px;border:2px solid ${t.border};display:grid;place-items:center;color:#fff;flex-shrink:0;transition:all .12s;}
+button.ag-check:hover .ag-box{border-color:var(--ok-fg);}
+.ag-check.on{color:var(--ok-fg);}
+.ag-check.on .ag-box{background:var(--ok-fg);border-color:var(--ok-fg);}
+.ag-check.fija{cursor:default;color:var(--danger-fg);}
+.ag-check.fija .ag-box{background:var(--danger-fg);border-color:var(--danger-fg);opacity:.85;}
 .est-chip{border:1px solid ${t.border};background:transparent;color:${t.text3};border-radius:99px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:5px;min-height:30px;}
 .ag-act{margin-left:auto;display:flex;gap:2px;align-items:center;}
 .seg-ic{display:inline-flex;vertical-align:-3px;margin-right:6px;}
@@ -511,6 +518,15 @@ function LoginScreen({ onLogin, loading }) {
 // ════════════════════════════════════════════════════════════════════════════
 // ROOT
 // ════════════════════════════════════════════════════════════════════════════
+// Atajos: solo actúan si no estás escribiendo y no hay un modal abierto
+const teclaLibre = (e) => {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const el = e.target, tag = el?.tagName;
+  if (tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT"||el?.isContentEditable) return false;
+  if (document.querySelector(".modal-bg")) return false;
+  return true;
+};
+
 export default function App() {
   const [user,         setUser]         = useState(null);
   const [authLoading,  setAuthLoading]  = useState(true);
@@ -636,6 +652,28 @@ export default function App() {
     window.addEventListener("pagehide", flush);
     return () => { document.removeEventListener("visibilitychange", alOcultar); window.removeEventListener("pagehide", flush); };
   }, [flush]);
+
+  // Atajos globales + Enter guarda en el modal abierto
+  const [showAyuda, setShowAyuda] = useState(false);
+  useEffect(() => {
+    const h = (e) => {
+      if (e.key === "Enter" && !e.defaultPrevented) {
+        const bgs = document.querySelectorAll(".modal-bg");
+        if (!bgs.length) return;
+        const el = e.target, tipo = el?.type;
+        const ok = (el?.tagName==="INPUT" && tipo!=="checkbox" && tipo!=="button") || e.ctrlKey || e.metaKey;
+        const btn = bgs[bgs.length-1].querySelector("[data-enter]");
+        if (ok && btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+        return;
+      }
+      if (!teclaLibre(e)) return;
+      if (e.key === "?") { e.preventDefault(); setShowAyuda(true); return; }
+      const dest = {h:"hoy",c:"calificaciones",p:"promedios",a:"agenda",m:"materias"}[e.key.toLowerCase()];
+      if (dest) { e.preventDefault(); setTab(dest); setSideOpen(false); }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
 
   // Esc cierra el modal abierto (el de más arriba), igual que tocar afuera
   useEffect(() => {
@@ -950,6 +988,32 @@ export default function App() {
     <div style={{fontFamily:"'DM Sans','Segoe UI',sans-serif",background:tema.bg,minHeight:"100vh",color:tema.text}}>
       <style>{makeCSS(tema, darkMode)}</style>
       <div className={`overlay${sideOpen?" open":""}`} onClick={()=>setSideOpen(false)}/>
+      {showAyuda&&(
+        <div className="modal-bg" onClick={()=>setShowAyuda(false)}>
+          <div className="modal" style={{maxWidth:420}} onClick={e=>e.stopPropagation()}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
+              <div style={{fontWeight:800,fontSize:16,color:tema.text}}>Atajos de teclado</div>
+              <button className="icon-btn" aria-label="Cerrar" onClick={()=>setShowAyuda(false)}><Icon name="x" size={16}/></button>
+            </div>
+            {[
+              ["Ir a",[["H","Hoy"],["C","Calificaciones"],["P","Promedios"],["A","Agenda"],["M","Materias"]]],
+              ["En Calificaciones",[["N","Nueva nota"],["1 · 2 · 3","Trimestre"],["0","Todos los trimestres"]]],
+              ["En Agenda",[["N","Nuevo ítem"],["V","Lista / calendario"]]],
+              ["Al editar",[["Enter","Guardar"],["Ctrl + Enter","Guardar (también en cuadros de texto)"],["Esc","Cerrar"]]],
+            ].map(([tit,fil])=>(
+              <div key={tit} style={{marginBottom:12}}>
+                <div style={{fontSize:11,fontWeight:700,letterSpacing:.5,textTransform:"uppercase",color:tema.text3,marginBottom:6}}>{tit}</div>
+                {fil.map(([k,d])=>(
+                  <div key={k+d} style={{display:"flex",alignItems:"center",gap:10,padding:"4px 0",fontSize:13.5,color:tema.text}}>
+                    <kbd style={{minWidth:34,textAlign:"center",padding:"2px 8px",borderRadius:7,border:`1px solid ${tema.border}`,background:tema.hover,fontFamily:"inherit",fontSize:12,fontWeight:700}}>{k}</kbd>{d}
+                  </div>
+                ))}
+              </div>
+            ))}
+            <div style={{fontSize:12,color:tema.text3}}>No funcionan mientras escribís en un campo.</div>
+          </div>
+        </div>
+      )}
 
       {/* Sidebar */}
       <nav className={`sidebar${sideOpen?" open":""}`}>
@@ -978,6 +1042,7 @@ export default function App() {
 
         <div className="side-foot">
           {!online ? <div className="saving-row" style={{color:"var(--warn-fg)"}}><Icon name="cloud" size={12}/>Sin conexión</div> : saving&&<div className="saving-row"><span className="saving-dot"/>Guardando…</div>}
+          <button className="only-desk" onClick={()=>setShowAyuda(true)} style={{background:"none",border:"none",cursor:"pointer",fontFamily:"inherit",fontSize:11.5,color:tema.text3,padding:"0 2px 8px",textAlign:"left"}}>Tecla <b>?</b> = atajos de teclado</button>
           <div className="user-card">
             <Avatar user={user} size={32}/>
             <div style={{flex:1,minWidth:0}}>
@@ -1714,6 +1779,25 @@ function Materias({materias,calificaciones,agenda,trimestres,upd,promedioMat,col
   );
 }
 
+// ── Rendimiento ─────────────────────────────────────────────────────────────
+// Congelar: no vuelve a dibujar su contenido mientras no cambien las dependencias.
+// Sirve para que escribir en un formulario no redibuje toda una lista larga.
+const Congelar = memo(
+  function Congelar({render}) { return render(); },
+  (a, b) => a.deps.length === b.deps.length && a.deps.every((d, i) => Object.is(d, b.deps[i]))
+);
+// ¿Pantalla de celular? Así se dibuja solo la lista que corresponde (tarjetas o tabla), no las dos.
+function useMovil() {
+  const q = "(max-width: 760px)";
+  const [m, setM] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q), h = () => setM(mq.matches);
+    mq.addEventListener("change", h);
+    return () => mq.removeEventListener("change", h);
+  }, []);
+  return m;
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // PROMEDIOS — estado por trimestre, E.P. ("en proceso") y recuperatorios
 // ════════════════════════════════════════════════════════════════════════════
@@ -1938,6 +2022,8 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
 
   const trI     = tri>0 ? trimestres[tri-1] : null;
   const cerrado = trI?.cerrado || false;
+  const movil   = useMovil();
+  const depsLista = [calificaciones, agenda, materias, trimestres, objetivos, tri, ms, orden, cerrado, t, upd, promedioMat, colMat, nomMat, movil];
 
   const esNum = v => v!=="PENDIENTE" && !isNaN(Number(v)) && v?.trim()!=="";
 
@@ -1961,6 +2047,21 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
     setForm({materiaId:"",valor:"",tipo:TIPOS_EVAL[0],desc:"",fecha:today(),detalle:"",obs:"",agendaId:null});
     setShowAdd(true);
   };
+
+  useEffect(() => {
+    const h = (e) => {
+      if (!teclaLibre(e)) return;
+      const k = e.key.toLowerCase();
+      if (k === "n") {
+        e.preventDefault();
+        if (tri === 0) avisar("Elegí un trimestre (1, 2 o 3) para cargar una nota");
+        else if (cerrado) avisar("Este trimestre está cerrado");
+        else openAdd();
+      } else if (k==="0"||k==="1"||k==="2"||k==="3") setTri(Number(k));
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  });
 
   const openEdit = (c) => {
     setEditId(c.id);
@@ -2355,7 +2456,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                   </div>
                 </div>
                 <div style={{display:"flex",gap:8,marginTop:14}}>
-                  <button className="btn btn-primary" style={{flex:1}} onClick={guardar}>{editId?"Guardar cambios":"Agregar nota"}</button>
+                  <button data-enter="1" className="btn btn-primary" style={{flex:1}} onClick={guardar}>{editId?"Guardar cambios":"Agregar nota"}</button>
                   <button className="btn btn-ghost" onClick={()=>{setShowAdd(false);setEditId(null);}}>Cancelar</button>
                 </div>
               </div>
@@ -2389,7 +2490,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
           )}
 
           {/* Resumen rápido (toca para ir a las métricas del final) */}
-          {(()=>{
+          <Congelar deps={depsLista} render={()=>(<>{(()=>{
             const num = filt.filter(c=>c.valor!=="PENDIENTE"&&!isNaN(Number(c.valor))&&c.valor?.trim()!=="");
             const apr = num.filter(c=>Number(c.valor)>=6).length;
             const des = num.length-apr;
@@ -2407,10 +2508,10 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                   onClick={()=>document.getElementById("cal-metricas")?.scrollIntoView({behavior:"smooth",block:"start"})}>Ir al final ↓</button>
               </div>
             );
-          })()}
+          })()}</>)}/>
 
           {/* Lista móvil */}
-          <div className="only-mob">
+          {movil&&<Congelar deps={depsLista} render={()=>(<div className="only-mob">
             {filt.length===0&&<div className="card" style={{textAlign:"center",color:t.text4,padding:"22px 0"}}>Sin calificaciones.</div>}
             <div className="nota-list">
               {filt.map(c=>{
@@ -2446,10 +2547,10 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                 );
               })}
             </div>
-          </div>
+          </div>)}/>}
 
           {/* Tabla (escritorio) */}
-          <div className="card only-desk">
+          {!movil&&<Congelar deps={depsLista} render={()=>(<div className="card only-desk">
             <div className="tscroll">
               <table>
                 <thead><tr>
@@ -2510,7 +2611,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                 </tbody>
               </table>
             </div>
-          </div>
+          </div>)}/>}
 
           {/* Métricas */}
           {(()=>{
@@ -2803,6 +2904,17 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
     setShowAdd(true);
   };
 
+  useEffect(() => {
+    const h = (e) => {
+      if (!teclaLibre(e)) return;
+      const k = e.key.toLowerCase();
+      if (k === "n") { e.preventDefault(); openAdd(); }
+      else if (k === "v") setVista(v => v==="lista" ? "calendario" : "lista");
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  });
+
   const openEdit = (a) => {
     setEditId(a.id);
     setForm({materiaId:a.materiaId,fecha:a.fecha,tipo:a.tipo,titulo:a.titulo,tipoEval:a.tipoEval||TIPOS_EVAL[0],estado:a.estado,detalle:a.detalle||"",links:a.links||(a.link?[{nombre:"Link",url:a.link}]:[])});
@@ -2880,6 +2992,8 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
   const primerDia = diaSemana(mes+"-01");
   const navMes = n => { const d=new Date(anioM, mesM-1+n, 1); setMes(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`); };
   const [diaSel, setDiaSel] = useState(()=>today());
+  const hoyStr = today();
+  const depsLista = [agenda, calificaciones, diasEspeciales, materias, vista, mes, diaSel, showArchivados, hoyStr, t, upd, colMat, nomMat];
 
   return (
     <div>
@@ -2959,7 +3073,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
               <textarea className="inp" rows={3} value={notaObs} onChange={e=>setNotaObs(e.target.value)}
                 placeholder="Qué destacó o corrigió el profesor, motivo si desaprobaste…"
                 style={{marginBottom:12,resize:"vertical",fontFamily:"inherit"}}/>
-              <button className="btn btn-primary" style={{width:"100%"}} onClick={guardarNota}>
+              <button data-enter="1" className="btn btn-primary" style={{width:"100%"}} onClick={guardarNota}>
                 Guardar nota
               </button>
             </div>
@@ -3133,14 +3247,14 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
               <div className="info-box" style={{marginTop:10}}>Se creará automáticamente como <strong>PENDIENTE</strong> en Calificaciones.</div>
             )}
             <div style={{display:"flex",gap:8,marginTop:14}}>
-              <button className="btn btn-primary" style={{flex:1}} onClick={saveItem}>{editId?"Guardar cambios":"Agregar"}</button>
+              <button data-enter="1" className="btn btn-primary" style={{flex:1}} onClick={saveItem}>{editId?"Guardar cambios":"Agregar"}</button>
               <button className="btn btn-ghost" onClick={()=>{setShowAdd(false);setEditId(null);}}>Cancelar</button>
             </div>
           </div>
         </div>
       )}
 
-      {vista==="lista"&&(
+      {vista==="lista"&&<Congelar deps={depsLista} render={()=>(
         <div>
           {(()=>{
             const diff = a => Math.round((new Date(a.fecha+"T00:00") - new Date(today()+"T00:00")) / 864e5);
@@ -3177,9 +3291,9 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                         const tc = a.tipo==="Evaluación"?{bg:"var(--danger-bg)",c:"var(--danger-fg)"}:a.tipo==="TP"?{bg:"var(--warn-bg)",c:"var(--warn-fg)"}:{bg:"var(--ok-bg)",c:"var(--ok-fg)"};
                         const dc = d<=1 ? {bg:"var(--danger-bg)",c:"var(--danger-fg)"} : d<=3 ? {bg:"var(--warn-bg)",c:"var(--warn-fg)"} : {bg:t.hover,c:t.text2};
                         const rel = d<0 ? `Hace ${-d} ${-d===1?"día":"días"}` : d===0 ? "Hoy" : d===1 ? "Mañana" : `En ${d} días`;
-                        const opEstado = a.tipo==="Tarea" ? ["Pendiente","Completado"] : ["Pendiente","Entregado","Evaluado"];
+                        const hechoA = a.estado!=="Pendiente";
                         const nLinks = a.links?.length || (a.link?1:0);
-                        const puedeNota = (a.tipo==="Evaluación"||a.tipo==="TP")&&a.estado==="Pendiente"&&calificaciones.some(c=>c.agendaId===a.id);
+                        const puedeNota = (a.tipo==="Evaluación"||a.tipo==="TP")&&a.estado!=="Evaluado"&&calificaciones.some(c=>c.agendaId===a.id);
                         return (
                           <div key={a.id} className="ag-card" style={{"--mc":colMat(a.materiaId)}}>
                             <div className="ag-top" onClick={()=>setInfoItem(a)}>
@@ -3198,12 +3312,13 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
                               </div>
                             </div>
                             <div className="ag-bot">
-                              {opEstado.map(op=>{
-                                const on = a.estado===op;
-                                const col = op==="Pendiente" ? {bg:"var(--warn-bg)",c:"var(--warn-fg)",bd:"var(--warn-bd)"} : {bg:"var(--ok-bg)",c:"var(--ok-fg)",bd:"var(--ok-bd)"};
-                                return <button key={op} className="est-chip" onClick={()=>updE(a.id,op)}
-                                  style={on?{background:col.bg,color:col.c,borderColor:col.bd}:undefined}>{on&&<Icon name="check" size={12}/>}{op}</button>;
-                              })}
+                              {a.tipo==="Evaluación"
+                                ? <span className="ag-check on fija" title="Las evaluaciones son obligatorias: no se tildan"><span className="ag-box"><Icon name="check" size={13}/></span>Obligatoria</span>
+                                : <button className={`ag-check${hechoA?" on":""}`} role="checkbox" aria-checked={hechoA}
+                                    onClick={()=>updE(a.id,hechoA?"Pendiente":(a.tipo==="Tarea"?"Completado":"Entregado"))}>
+                                    <span className="ag-box">{hechoA&&<Icon name="check" size={13}/>}</span>
+                                    {a.tipo==="Tarea"?(hechoA?"Hecha":"Marcar como hecha"):(hechoA?"Entregado":"Marcar como entregado")}
+                                  </button>}
                               <div className="ag-act">
                                 {puedeNota&&(
                                   <button className="btn" style={{padding:"5px 11px",fontSize:12,background:"var(--ok-bg)",color:"var(--ok-fg)",border:"1.5px solid var(--ok-bd)",whiteSpace:"nowrap",marginRight:4}}
@@ -3269,9 +3384,9 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
             </div>
           )}
         </div>
-      )}
+      )}/>}
 
-      {vista==="calendario"&&(
+      {vista==="calendario"&&<Congelar deps={depsLista} render={()=>(
         <div>
           <div className="card" style={{padding:"14px 12px"}}>
             <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
@@ -3348,7 +3463,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
             );
           })()}
         </div>
-      )}
+      )}/>}
     </div>
   );
 }
@@ -3480,7 +3595,7 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
             <div style={{marginBottom:12}}><div className="lbl">Observaciones</div>
               <input className="inp" value={form.obs} onChange={e=>setForm(f=>({...f,obs:e.target.value}))} placeholder="Opcional..."/>
             </div>
-            <button className="btn btn-primary" style={{width:"100%"}} onClick={registrar}>Registrar</button>
+            <button data-enter="1" className="btn btn-primary" style={{width:"100%"}} onClick={registrar}>Registrar</button>
           </div>
 
           <div className="card">
@@ -3610,7 +3725,7 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
             <div style={{marginBottom:12}}><div className="lbl">Observaciones</div>
               <input className="inp" value={formMat.obs} onChange={e=>setFormMat(f=>({...f,obs:e.target.value}))} placeholder="Opcional..."/>
             </div>
-            <button className="btn btn-primary" style={{width:"100%"}} onClick={registrarMat}>Registrar</button>
+            <button data-enter="1" className="btn btn-primary" style={{width:"100%"}} onClick={registrarMat}>Registrar</button>
           </div>
 
           <div className="card">
@@ -3800,7 +3915,7 @@ function Horario({materias,horario:horarioRaw,upd,colMat,nomMat,tema:t}) {
             </div>
           </div>
           <div style={{display:"flex",gap:8,marginTop:12}}>
-            <button className="btn btn-primary" onClick={guardar}>{editId?"Guardar cambios":"Agregar"}</button>
+            <button data-enter="1" className="btn btn-primary" onClick={guardar}>{editId?"Guardar cambios":"Agregar"}</button>
             <button className="btn btn-ghost" onClick={()=>{setShowAdd(false);setEditId(null);}}>Cancelar</button>
           </div>
         </div>
