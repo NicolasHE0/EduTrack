@@ -370,6 +370,8 @@ tr:hover td{background:${t.rowHover};}
 /* Grillas */
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
 .gkpi{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;}
+.gst{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;}
+@media (max-width:760px){.gst{grid-template-columns:repeat(2,1fr);}}
 .gcals{display:grid;grid-template-columns:1fr 260px;gap:16px;}
 .gasist{display:grid;grid-template-columns:260px 1fr;gap:16px;}
 .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;}
@@ -997,7 +999,7 @@ export default function App() {
             </div>
             {[
               ["Ir a",[["H","Hoy"],["C","Calificaciones"],["P","Promedios"],["A","Agenda"],["M","Materias"]]],
-              ["En Calificaciones",[["N","Nueva nota"],["1 · 2 · 3","Trimestre"],["0","Todos los trimestres"]]],
+              ["En Calificaciones",[["N","Nueva nota"],["L","Carga masiva (varias notas)"],["1 · 2 · 3","Trimestre"],["0","Todos los trimestres"]]],
               ["En Agenda",[["N","Nuevo ítem"],["V","Lista / calendario"]]],
               ["Al editar",[["Enter","Guardar"],["Ctrl + Enter","Guardar (también en cuadros de texto)"],["Esc","Cerrar"]]],
             ].map(([tit,fil])=>(
@@ -1987,6 +1989,159 @@ function Promedios({materias,trimestres:triRaw,recuperatorios:recRaw,upd,infoTri
 // ════════════════════════════════════════════════════════════════════════════
 // CALIFICACIONES — con edición y fecha
 // ════════════════════════════════════════════════════════════════════════════
+// ── CARGA MASIVA ─────────────────────────────────────────────────────
+// Grilla para cargar muchas notas seguidas (PC). Todas se guardan juntas en el trimestre elegido.
+function CargaMasiva({materias, calificaciones, trimestres, tri, upd, onClose, tema:t}) {
+  const LETRAS = ["S","MB","B","R","I"];
+  const tr = trimestres?.[tri-1] || {};
+  const clamp = (f) => { if (tr.inicio && f < tr.inicio) return tr.inicio; if (tr.fin && f > tr.fin) return tr.fin; return f; };
+  const nueva = (p) => ({id:uid(), materiaId:p?.materiaId||"", tipo:p?.tipo||TIPOS_EVAL[0], fecha:p?.fecha||clamp(today()), nota:"", desc:""});
+  const [rows, setRows] = useState(() => { const a = nueva(); return [a, nueva(a), nueva(a), nueva(a)]; });
+  const [errs, setErrs] = useState({});
+  const [foco, setFoco] = useState(null);
+  const caja = useRef(null);
+
+  useEffect(() => {
+    if (!foco) return;
+    caja.current?.querySelector(`[data-f="${foco.id}-${foco.c}"]`)?.focus();
+    setFoco(null);
+  }, [foco]);
+
+  const mat = (id) => (materias||[]).find(m => m.id===id);
+  const llenas = rows.filter(r => r.nota.trim()).length;
+  const sucio = llenas > 0;
+
+  const cambiar = (idx, campo, valor) => {
+    setRows(rs => rs.map((r,i) => {
+      if (i===idx) return {...r, [campo]:valor};
+      // materia/tipo/fecha se arrastran a las filas de abajo que todavía no tienen nota
+      if (i>idx && ["materiaId","tipo","fecha"].includes(campo) && !r.nota.trim()) return {...r, [campo]:valor};
+      return r;
+    }));
+    setErrs(e => { const n={...e}; delete n[rows[idx].id]; return n; });
+  };
+  const agregar = () => {
+    const nr = nueva(rows[rows.length-1]);
+    setRows(rs => [...rs, nr]); setFoco({id:nr.id, c:"nota"});
+  };
+  const quitar = (idx) => setRows(rs => rs.length>1 ? rs.filter((_,i)=>i!==idx) : rs);
+
+  const pegar = (e, idx) => {
+    const txt = (e.clipboardData||window.clipboardData).getData("text");
+    const vals = txt.split(/[\s;]+/).filter(Boolean);
+    if (vals.length < 2) return;
+    e.preventDefault();
+    setRows(rs => {
+      const out = [...rs];
+      vals.forEach((v,k) => {
+        const i = idx+k;
+        if (!out[i]) out.push(nueva(out[out.length-1]));
+        out[i] = {...out[i], nota:v};
+      });
+      return out;
+    });
+    avisar(`${vals.length} notas pegadas`, true);
+  };
+
+  const teclaNota = (e, idx) => {
+    const r = rows[idx];
+    if (e.key==="Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setFoco({id:r.id,c:"desc"}); }
+    if (e.key==="ArrowDown" && rows[idx+1]) { e.preventDefault(); setFoco({id:rows[idx+1].id,c:"nota"}); }
+    if (e.key==="ArrowUp" && rows[idx-1])   { e.preventDefault(); setFoco({id:rows[idx-1].id,c:"nota"}); }
+  };
+  const teclaDesc = (e, idx) => {
+    const r = rows[idx];
+    if (e.key==="Enter" && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      if (rows[idx+1]) setFoco({id:rows[idx+1].id,c:"nota"}); else agregar();
+    }
+    if (e.key==="ArrowDown" && rows[idx+1]) { e.preventDefault(); setFoco({id:rows[idx+1].id,c:"desc"}); }
+    if (e.key==="ArrowUp" && rows[idx-1])   { e.preventDefault(); setFoco({id:rows[idx-1].id,c:"desc"}); }
+  };
+
+  const cerrar = () => {
+    if (sucio && !window.confirm(`Tenés ${llenas} ${llenas===1?"nota cargada":"notas cargadas"} sin guardar. ¿Descartarlas?`)) return;
+    onClose();
+  };
+
+  const guardar = () => {
+    const filas = rows.map((r,i)=>({r,i})).filter(x => x.r.nota.trim());
+    if (!filas.length) { avisar("Falta completar: al menos una nota"); return; }
+    const nuevasErrs = {}; let primero = null; let msg = null;
+    const out = [];
+    filas.forEach(({r,i}) => {
+      const m = mat(r.materiaId);
+      const e = {};
+      let valor = r.nota.trim();
+      if (!m) { e.materia = true; msg = msg || `Fila ${i+1}: falta la materia`; }
+      if (m?.escala === "literal") {
+        valor = valor.toUpperCase();
+        if (!LETRAS.includes(valor)) { e.nota = true; msg = msg || `Fila ${i+1}: la nota de ${m.nombre} va con letras (${LETRAS.join(", ")})`; }
+      } else {
+        const n = Number(valor.replace(",","."));
+        if (isNaN(n) || n < 1 || n > 10) { e.nota = true; msg = msg || `Fila ${i+1}: la nota tiene que ir de 1 a 10`; }
+        else valor = String(n);
+      }
+      if (!r.fecha) { e.fecha = true; msg = msg || `Fila ${i+1}: falta la fecha`; }
+      if (Object.keys(e).length) { nuevasErrs[r.id] = e; if (!primero) primero = {id:r.id, c: e.materia?"materia":e.fecha?"fecha":"nota"}; }
+      else out.push({id:uid(), materiaId:r.materiaId, valor, tipo:r.tipo, desc:r.desc.trim(), fecha:r.fecha, detalle:"", obs:"", agendaId:null, trimestre:tri});
+    });
+    if (msg) { setErrs(nuevasErrs); avisar(msg); if (primero) setFoco(primero); return; }
+    upd("calificaciones", [...calificaciones, ...out]);
+    avisar(`${out.length} ${out.length===1?"nota guardada":"notas guardadas"} en ${TRI_LBL[tri-1]}`, true);
+    onClose();
+  };
+
+  const col = "minmax(120px,1.3fr) minmax(100px,1fr) 128px 68px minmax(120px,1.4fr) 28px";
+  return (
+    <div className="modal-bg" onClick={cerrar}>
+      <div className="modal" ref={caja} style={{maxWidth:900}} onClick={e=>e.stopPropagation()}
+        onKeyDown={e=>{ if (e.key==="Enter" && (e.ctrlKey||e.metaKey)) { e.preventDefault(); guardar(); } }}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4,gap:10}}>
+          <div style={{fontWeight:800,fontSize:16,color:t.text}}>Carga masiva · {TRI_LBL[tri-1]}</div>
+          <span className="chip" style={{marginLeft:"auto"}}>{llenas} {llenas===1?"nota lista":"notas listas"}</span>
+          <button className="icon-btn" aria-label="Cerrar" onClick={cerrar}><Icon name="x" size={16}/></button>
+        </div>
+        <div style={{fontSize:12.5,color:t.text3,marginBottom:12}}>
+          <b>Enter</b> pasa al campo siguiente, <b>↑ ↓</b> te mueve entre filas y podés pegar una columna de notas desde Excel en "Nota". Las filas vacías se ignoran.
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:col,gap:8,fontSize:11,fontWeight:700,color:t.text3,textTransform:"uppercase",letterSpacing:.4,marginBottom:6}}>
+          <span>Materia</span><span>Tipo</span><span>Fecha</span><span>Nota</span><span>Descripción</span><span/>
+        </div>
+        {rows.map((r,i)=>{
+          const m = mat(r.materiaId), e = errs[r.id]||{};
+          return (
+            <div key={r.id} style={{display:"grid",gridTemplateColumns:col,gap:8,marginBottom:7,alignItems:"center"}}>
+              <select className={`inp${e.materia?" err":""}`} data-f={`${r.id}-materia`} value={r.materiaId} onChange={ev=>cambiar(i,"materiaId",ev.target.value)}>
+                <option value="">Elegí…</option>
+                {(materias||[]).map(x=><option key={x.id} value={x.id}>{x.nombre}</option>)}
+              </select>
+              <select className="inp" value={r.tipo} onChange={ev=>cambiar(i,"tipo",ev.target.value)}>
+                {TIPOS_EVAL.map(x=><option key={x} value={x}>{x}</option>)}
+              </select>
+              <input type="date" className={`inp${e.fecha?" err":""}`} data-f={`${r.id}-fecha`} value={r.fecha} min={tr.inicio||undefined} max={tr.fin||undefined} onChange={ev=>cambiar(i,"fecha",ev.target.value)}/>
+              <input className={`inp${e.nota?" err":""}`} data-f={`${r.id}-nota`} inputMode="decimal" aria-label={`Nota fila ${i+1}`}
+                placeholder={m?.escala==="literal"?"S/MB/B":"8,5"} value={r.nota}
+                onChange={ev=>cambiar(i,"nota",ev.target.value)} onKeyDown={ev=>teclaNota(ev,i)} onPaste={ev=>pegar(ev,i)}/>
+              <input className="inp" data-f={`${r.id}-desc`} aria-label={`Descripción fila ${i+1}`} placeholder="Opcional" value={r.desc}
+                onChange={ev=>cambiar(i,"desc",ev.target.value)} onKeyDown={ev=>teclaDesc(ev,i)}/>
+              <button className="icon-btn" aria-label="Quitar fila" title="Quitar fila" style={{width:28,height:28}} onClick={()=>quitar(i)}><Icon name="x" size={13}/></button>
+            </div>
+          );
+        })}
+        <div style={{display:"flex",alignItems:"center",gap:10,marginTop:12,flexWrap:"wrap"}}>
+          <button className="btn btn-ghost" onClick={agregar}><span className="seg-ic"><Icon name="plus" size={15}/></span>Fila nueva</button>
+          <div style={{marginLeft:"auto",display:"flex",gap:8,alignItems:"center"}}>
+            <span style={{fontSize:12,color:t.text3}}>Ctrl + Enter guarda todas</span>
+            <button className="btn btn-ghost" onClick={cerrar}>Cancelar</button>
+            <button className="btn btn-primary" onClick={guardar}>Guardar {llenas>0?llenas:""} {llenas===1?"nota":"notas"}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objetivos:objRaw,agenda:agendaRaw,upd,promedioMat,colMat,nomMat,go,tema:t}) {
   const calificaciones = calsRaw || [];
   const trimestres     = triRaw  || INIT.trimestres;
@@ -2011,6 +2166,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
   const [editId,  setEditId]  = useState(null);
   const [form,    setForm]    = useState({materiaId:"",valor:"",tipo:TIPOS_EVAL[0],desc:"",fecha:today(),detalle:"",obs:"",agendaId:null});
   const [showObj, setShowObj] = useState(false);
+  const [masiva,  setMasiva]  = useState(false);
   const [objForm, setObjForm] = useState({});
   const [showCalc,setShowCalc]= useState(false);
   const [matDetalle,setMatDetalle]=useState(null);
@@ -2057,6 +2213,11 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
         if (tri === 0) avisar("Elegí un trimestre (1, 2 o 3) para cargar una nota");
         else if (cerrado) avisar("Este trimestre está cerrado");
         else openAdd();
+      } else if (k==="l") {
+        e.preventDefault();
+        if (tri === 0) avisar("Elegí un trimestre (1, 2 o 3) para la carga masiva");
+        else if (cerrado) avisar("Este trimestre está cerrado");
+        else if (!movil) setMasiva(true);
       } else if (k==="0"||k==="1"||k==="2"||k==="3") setTri(Number(k));
     };
     window.addEventListener("keydown", h);
@@ -2337,6 +2498,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
               <option value="nota_asc">Menor nota</option>
             </select>
             {!cerrado&&tri>0&&<button className="btn btn-primary" onClick={openAdd}>+ Nota</button>}
+            {!cerrado&&tri>0&&!movil&&<button className="btn btn-ghost" onClick={()=>setMasiva(true)}><span className="seg-ic"><Icon name="list" size={15}/></span>Carga masiva</button>}
             {tri>0&&<button className="btn" style={{background:"var(--violet-bg)",color:"var(--violet-fg)",border:"1.5px solid var(--violet-bd)"}} onClick={abrirObjetivos}>🎯 Objetivos</button>}
             {!cerrado&&tri>0&&<button className="btn" style={{background:"var(--ok-bg)",color:"var(--ok-fg)",border:"1.5px solid var(--ok-bd)"}} onClick={cerrar}>Cerrar</button>}
             <button className="btn btn-ghost" onClick={()=>setShowCalc(true)}>Calculadora</button>
@@ -2363,6 +2525,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
           </div>
 
           {/* MODAL nueva/editar nota */}
+          {masiva&&!cerrado&&tri>0&&<CargaMasiva materias={materias} calificaciones={calificaciones} trimestres={trimestres} tri={tri} upd={upd} onClose={()=>setMasiva(false)} tema={t}/>}
           {showAdd&&!cerrado&&(
             <div className="modal-bg"
               onClick={()=>{setShowAdd(false);setEditId(null);}}>
@@ -2505,7 +2668,7 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
                 {pen>0&&<span style={chipS("var(--warn-bg)","var(--warn-fg)")}>{pen} pend.</span>}
                 {prm&&<span style={{...chipS(t.hover,t.text),fontFamily:"'DM Mono',monospace"}}>Prom. {prm}</span>}
                 <button className="btn btn-ghost" style={{marginLeft:"auto",padding:"4px 10px",fontSize:12,minHeight:30,whiteSpace:"nowrap"}}
-                  onClick={()=>document.getElementById("cal-metricas")?.scrollIntoView({behavior:"smooth",block:"start"})}>Ir al final ↓</button>
+                  onClick={()=>document.getElementById("cal-panorama")?.scrollIntoView({behavior:"smooth",block:"start"})}>Ver panorama ↓</button>
               </div>
             );
           })()}</>)}/>
@@ -2613,111 +2776,111 @@ function Calificaciones({materias,calificaciones:calsRaw,trimestres:triRaw,objet
             </div>
           </div>)}/>}
 
-          {/* Métricas */}
-          {(()=>{
-            const total      = filt.length;
-            const pendientes = filt.filter(c=>c.valor==="PENDIENTE").length;
-            const numericas  = filt.filter(c=>c.valor!=="PENDIENTE"&&!isNaN(Number(c.valor))&&c.valor?.trim()!=="");
-            const aprobados  = numericas.filter(c=>Number(c.valor)>=6).length;
-            const desaprob   = numericas.filter(c=>Number(c.valor)<6).length;
-            const literales  = filt.filter(c=>c.valor!=="PENDIENTE"&&isNaN(Number(c.valor))).length;
-            const promFilt   = numericas.length
-              ? (numericas.reduce((a,c)=>a+Number(c.valor),0)/numericas.length).toFixed(2)
-              : null;
-            const contexto   = [
-              ms!=="all" ? nomMat(ms) : null,
-              tri>0 ? TRI_LBL[tri-1] : "Todos los trimestres",
-            ].filter(Boolean).join(" · ");
+          {/* Objetivos */}
+          {tri>0&&<Congelar deps={depsLista} render={()=>{
+            const filasO = (materias||[]).filter(m=>m.escala!=="literal").map(m=>({m, v:promedioMat(m.id,tri), obj:getObj(m.id)})).filter(x=>x.v!=null||x.obj);
+            const hayObj = filasO.some(x=>x.obj);
             return (
-              <div id="cal-metricas" className="card" style={{marginTop:10,scrollMarginTop:70}}>
-                <div style={{fontWeight:700,fontSize:12,marginBottom:10,color:t.text,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:6}}>
-                  <span>📊 Métricas</span>
-                  <span style={{fontSize:10,color:t.text4,fontWeight:400}}>{contexto}</span>
+              <div className="card" style={{marginTop:10}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:12,flexWrap:"wrap"}}>
+                  <div style={{fontWeight:700,fontSize:14,color:t.text}}>Promedios y objetivos · {TRI_LBL[tri-1]}</div>
+                  <button className="btn btn-ghost" style={{padding:"4px 10px",fontSize:12,minHeight:30}} onClick={abrirObjetivos}>{hayObj?"Editar objetivos":"Definir objetivos"}</button>
                 </div>
-                <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(90px,1fr))",gap:8}}>
-                  {[
-                    {label:"Total",     value:total,      color:t.text},
-                    {label:"Aprobados", value:aprobados,  color:"var(--ok-fg)"},
-                    {label:"Desaprob.", value:desaprob,   color:"var(--danger-fg)"},
-                    {label:"Pendientes",value:pendientes, color:"var(--warn-fg)"},
-                    ...(literales>0?[{label:"Literales",value:literales,color:"var(--violet-fg)"}]:[]),
-                    ...(promFilt?[{label:"Promedio",value:promFilt,color:t.text,mono:true}]:[]),
-                  ].map(m2=>(
-                    <div key={m2.label} style={{background:t.hover,borderRadius:10,padding:"8px 10px",textAlign:"center"}}>
-                      <div style={{fontSize:9,color:t.text4,fontWeight:600,textTransform:"uppercase",letterSpacing:".04em",marginBottom:3}}>{m2.label}</div>
-                      <div style={{fontSize:20,fontWeight:800,color:m2.color,fontFamily:m2.mono?"'DM Mono',monospace":undefined,lineHeight:1}}>{m2.value}</div>
-                    </div>
-                  ))}
+                {filasO.length===0&&<div style={{fontSize:13,color:t.text4}}>Cuando cargues notas, vas a ver acá el promedio de cada materia.</div>}
+                <div style={{display:"flex",flexDirection:"column",gap:13}}>
+                  {filasO.map(({m,v,obj})=>{
+                    const falta = v!=null&&obj ? obj-v : null;
+                    const ok = falta!=null && falta<=0;
+                    const colB = v==null ? t.text4 : !obj ? (v>=7?"var(--ok-fg)":v>=6?"var(--warn-fg)":"var(--danger-fg)") : ok ? "var(--ok-fg)" : falta<=1 ? "var(--warn-fg)" : "var(--danger-fg)";
+                    return (
+                      <div key={m.id}>
+                        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:5,gap:8}}>
+                          <div style={{display:"flex",alignItems:"center",gap:7,minWidth:0}}>
+                            <span style={{width:8,height:8,borderRadius:"50%",background:m.color,flexShrink:0}}/>
+                            <span style={{fontSize:13,fontWeight:600,color:t.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{m.nombre}</span>
+                          </div>
+                          <div style={{display:"flex",alignItems:"center",gap:8,flexShrink:0}}>
+                            {obj&&v!=null&&(ok
+                              ? <span className="chip" style={{background:"var(--ok-bg)",color:"var(--ok-fg)"}}>Objetivo logrado</span>
+                              : <span className="chip" style={{background:falta<=1?"var(--warn-bg)":"var(--danger-bg)",color:falta<=1?"var(--warn-fg)":"var(--danger-fg)"}}>Faltan {fmtP(falta)}</span>)}
+                            {obj&&v==null&&<span style={{fontSize:12,color:t.text4}}>sin notas</span>}
+                            <span style={{fontFamily:"'DM Mono',monospace",fontWeight:800,fontSize:14,color:v!=null?colB:t.text4,minWidth:34,textAlign:"right"}}>{v!=null?fmtP(v):"—"}</span>
+                          </div>
+                        </div>
+                        <div style={{height:8,background:t.hover,borderRadius:99,position:"relative"}}>
+                          <div style={{width:`${v!=null?Math.min(100,v*10):0}%`,height:"100%",borderRadius:99,background:colB,transition:"width .4s"}}/>
+                          {obj&&<div title={`Objetivo: ${obj}`} style={{position:"absolute",top:-4,left:`${Math.min(100,obj*10)}%`,width:3,height:16,background:"var(--violet-fg)",borderRadius:2,transform:"translateX(-50%)"}}/>}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
+                {hayObj&&<div style={{marginTop:10,fontSize:11.5,color:t.text4}}>La marca violeta es tu objetivo.</div>}
               </div>
             );
-          })()}
-          <div className="card" style={{marginTop:10}}>
-            <div style={{fontWeight:700,fontSize:12,marginBottom:10,color:t.text}}>Promedios vs Objetivos — {TRI_LBL[tri-1]}</div>
-            <div style={{display:"flex",flexDirection:"column",gap:10}}>
-              {(materias||[]).map(m=>{
-                const v   = promedioMat(m.id,tri);
-                const obj = getObj(m.id);
-                const pct = v ? Math.min(100, v/10*100) : 0;
-                const objPct = obj ? Math.min(100, obj/10*100) : null;
-                const alcanzado = v && obj && v >= obj;
-                return (
-                  <div key={m.id}>
-                    <div style={{display:"flex",justifyContent:"space-between",marginBottom:3,alignItems:"center"}}>
-                      <div style={{display:"flex",alignItems:"center",gap:6}}>
-                        <div style={{width:8,height:8,borderRadius:"50%",background:m.color,flexShrink:0}}/>
-                        <span style={{fontSize:12,fontWeight:500,color:t.text2}}>{m.nombre}</span>
-                      </div>
-                      <div style={{display:"flex",alignItems:"center",gap:8}}>
-                        {obj&&(
-                          <span style={{fontSize:10,color:alcanzado?"var(--ok-fg)":"var(--violet-fg)",fontWeight:600}}>
-                            {alcanzado?"✅":"🎯"} obj: {obj}
-                          </span>
-                        )}
-                        <span style={{fontSize:12,fontWeight:700,color:v?m.color:t.text4,fontFamily:"'DM Mono',monospace"}}>
-                          {v?fmtP(v):"—"}
-                        </span>
-                      </div>
-                    </div>
-                    <div style={{height:7,background:t.hover,borderRadius:99,position:"relative",overflow:"visible"}}>
-                      {/* Barra de promedio actual */}
-                      <div style={{width:`${pct}%`,height:"100%",borderRadius:99,
-                        background:v&&obj?(v>=obj?"#10B981":v>=obj*0.85?"#F59E0B":"#EF4444"):m.color,
-                        transition:"width .4s"}}/>
-                      {/* Línea de objetivo */}
-                      {objPct&&(
-                        <div style={{position:"absolute",top:-3,left:`${objPct}%`,width:2,height:13,
-                          background:"var(--violet-fg)",borderRadius:1,transform:"translateX(-50%)"}}/>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div style={{marginTop:8,display:"flex",gap:14,fontSize:10,color:t.text4}}>
-              <span>▌ Promedio actual</span>
-              <span style={{color:"var(--violet-fg)"}}>▌ Objetivo</span>
-              <span style={{color:"#10B981"}}>Verde = alcanzado</span>
-              <span style={{color:"#F59E0B"}}>Amarillo = cerca</span>
-              <span style={{color:"#EF4444"}}>Rojo = lejos</span>
-            </div>
-          </div>
+          }}/>}
         </div>
 
-        {/* Distribución */}
-        <div className="card" style={{height:"fit-content"}}>
-          <div style={{fontWeight:700,fontSize:13,marginBottom:12,color:t.text}}>Distribución</div>
-          {[10,9,8,7,6,5,4,3,2,1].map(n=>(
-            <div key={n} style={{display:"flex",alignItems:"center",gap:6,marginBottom:5}}>
-              <span style={{width:14,textAlign:"right",fontSize:11,fontWeight:700,color:t.text2,fontFamily:"'DM Mono',monospace"}}>{n}</span>
-              <div style={{flex:1,height:16,background:t.hover,borderRadius:4,overflow:"hidden"}}>
-                <div style={{height:"100%",width:`${dist[n]/maxD*100}%`,borderRadius:4,
-                  background:n>=7?"#10B981":n===6?"#F59E0B":"#EF4444",transition:"width .4s"}}/>
+        {/* Panorama */}
+        <Congelar deps={depsLista} render={()=>{
+          const num = filt.filter(c=>esNum(c.valor));
+          const apr = num.filter(c=>Number(c.valor)>=6).length;
+          const des = num.length-apr;
+          const pen = filt.filter(c=>c.valor==="PENDIENTE").length;
+          const tot = apr+des+pen;
+          const mats = ms==="all" ? (materias||[]).filter(m=>m.escala!=="literal") : (materias||[]).filter(m=>m.id===ms);
+          const mediaDe = (n) => { const vs=mats.map(m=>n>0?promedioMat(m.id,n):promedioMat(m.id)).filter(v=>v!=null); return vs.length?vs.reduce((a,b)=>a+b,0)/vs.length:null; };
+          const prom = mediaDe(tri);
+          const prev = tri>1 ? mediaDe(tri-1) : null;
+          const delta = prom!=null&&prev!=null ? prom-prev : null;
+          const orden2 = [...num].sort((a,b)=>Number(b.valor)-Number(a.valor));
+          const mejor = orden2[0], peor = orden2.length>1 ? orden2[orden2.length-1] : null;
+          const d2 = Array(11).fill(0); num.forEach(c=>{const v=Math.round(Number(c.valor)); if(v>=1&&v<=10) d2[v]++;});
+          const mx = Math.max(1,...d2);
+          const colP = v => v>=7?"var(--ok-fg)":v>=6?"var(--warn-fg)":"var(--danger-fg)";
+          const ctx = [ms!=="all"?nomMat(ms):null, tri>0?TRI_LBL[tri-1]:"Todo el año"].filter(Boolean).join(" · ");
+          const fila = (rot,c) => c&&(
+            <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"baseline",fontSize:12.5}}>
+              <span style={{color:t.text3,minWidth:0}}>{rot}<span style={{color:t.text2,fontWeight:600}}> · {nomMat(c.materiaId)}</span></span>
+              <span style={{fontFamily:"'DM Mono',monospace",fontWeight:800,color:colP(Number(c.valor))}}>{fmtP(Number(c.valor))}</span>
+            </div>);
+          return (
+            <div id="cal-panorama" className="card" style={{height:"fit-content",scrollMarginTop:70}}>
+              <div style={{fontWeight:700,fontSize:14,color:t.text}}>Panorama</div>
+              <div style={{fontSize:11.5,color:t.text4,marginBottom:12}}>{ctx}</div>
+              <div style={{display:"flex",alignItems:"baseline",gap:8,flexWrap:"wrap"}}>
+                <span style={{fontFamily:"'DM Mono',monospace",fontWeight:800,fontSize:34,lineHeight:1,color:prom!=null?colP(prom):t.text4}}>{prom!=null?prom.toFixed(2):"—"}</span>
+                {delta!=null&&Math.abs(delta)>=0.05&&<span style={{fontSize:12,fontWeight:700,color:delta>0?"var(--ok-fg)":"var(--danger-fg)"}}>{delta>0?"↑ +":"↓ −"}{Math.abs(delta).toFixed(2)}</span>}
               </div>
-              <span style={{width:12,fontSize:10,color:t.text4}}>{dist[n]}</span>
+              <div style={{fontSize:11.5,color:t.text4,marginTop:3,marginBottom:14}}>{tri>0?"promedio del trimestre":"promedio anual"}{delta!=null?` · vs ${TRI_LBL[tri-2]}`:""}</div>
+              {tot>0&&(<>
+                <div style={{display:"flex",height:9,borderRadius:99,overflow:"hidden",background:t.hover}}>
+                  {apr>0&&<div style={{width:`${apr/tot*100}%`,background:"var(--ok-fg)"}} title={`${apr} aprobadas`}/>}
+                  {des>0&&<div style={{width:`${des/tot*100}%`,background:"var(--danger-fg)"}} title={`${des} desaprobadas`}/>}
+                  {pen>0&&<div style={{width:`${pen/tot*100}%`,background:"var(--warn-fg)",opacity:.6}} title={`${pen} pendientes`}/>}
+                </div>
+                <div style={{display:"flex",gap:10,flexWrap:"wrap",fontSize:11.5,color:t.text3,marginTop:6,marginBottom:14}}>
+                  <span><b style={{color:"var(--ok-fg)"}}>{apr}</b> aprobadas</span>
+                  <span><b style={{color:"var(--danger-fg)"}}>{des}</b> desaprobadas</span>
+                  {pen>0&&<span><b style={{color:"var(--warn-fg)"}}>{pen}</b> pendientes</span>}
+                </div>
+              </>)}
+              {mejor&&<div style={{display:"flex",flexDirection:"column",gap:6,paddingTop:12,borderTop:`1px dashed ${t.border}`,marginBottom:14}}>
+                {fila("Mejor nota",mejor)}{fila("Más baja",peor)}
+              </div>}
+              <div style={{fontSize:11,fontWeight:700,color:t.text4,textTransform:"uppercase",letterSpacing:".06em",marginBottom:7}}>Distribución</div>
+              {[10,9,8,7,6,5,4,3,2,1].map(n=>(
+                <div key={n} style={{display:"flex",alignItems:"center",gap:7,marginBottom:4}}>
+                  <span style={{width:16,textAlign:"right",fontSize:11,fontWeight:700,color:t.text2,fontFamily:"'DM Mono',monospace"}}>{n}</span>
+                  <div style={{flex:1,height:12,background:t.hover,borderRadius:4,overflow:"hidden"}}>
+                    <div style={{height:"100%",width:`${d2[n]/mx*100}%`,borderRadius:4,background:n>=7?"var(--ok-fg)":n===6?"var(--warn-fg)":"var(--danger-fg)",transition:"width .4s"}}/>
+                  </div>
+                  <span style={{width:14,fontSize:11,color:t.text4}}>{d2[n]||""}</span>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          );
+        }}/>
       </div>
 
 
@@ -3765,57 +3928,148 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
 // ════════════════════════════════════════════════════════════════════════════
 // PROFESORES
 // ════════════════════════════════════════════════════════════════════════════
-function Profesores({materias,profesores:profesoresRaw,upd,colMat,nomMat,tema:t}) {
+function Profesores({materias,profesores:profesoresRaw,agenda,promedioMat,upd,colMat,nomMat,tema:t}) {
   const profesores = profesoresRaw || [];
-  const [form,setForm]=useState({materiaId:"",nombre:"",email:"",obs:"",estilo:""});
-  const [edit,setEdit]=useState(null);
-  const save=()=>{
-    { const f = faltaMsg([!form.materiaId&&"materia", !form.nombre.trim()&&"nombre del profesor"].filter(Boolean)); if (f) { avisar(f); return; } }
-    if (edit) upd("profesores",profesores.map(p=>p.id===edit?{...p,...form}:p));
-    else upd("profesores",[...profesores,{id:uid(),...form}]);
-    setForm({materiaId:"",nombre:"",email:"",obs:"",estilo:""}); setEdit(null);
+  const VACIO = {materiaId:"",nombre:"",email:"",obs:"",estilo:""};
+  const [modal,setModal] = useState(null);   // null | {id}
+  const [form,setForm]   = useState(VACIO);
+  const [intento,setIntento] = useState(false);
+
+  const abrir = (p,matId) => {
+    setIntento(false);
+    if (p) { setForm({...VACIO,...p}); setModal({id:p.id}); }
+    else   { setForm({...VACIO,materiaId:matId||""}); setModal({id:null}); }
   };
+  const cerrar = () => setModal(null);
+  const save = () => {
+    setIntento(true);
+    const f = faltaMsg([!form.materiaId&&"materia", !form.nombre.trim()&&"nombre del profesor"].filter(Boolean));
+    if (f) { avisar(f); return; }
+    const lim = {...form, nombre:form.nombre.trim(), email:(form.email||"").trim()};
+    if (modal.id) upd("profesores", profesores.map(p=>p.id===modal.id?{...p,...lim}:p));
+    else upd("profesores", [...profesores,{id:uid(),...lim}]);
+    cerrar();
+  };
+  const borrar = (p) => { if (window.confirm(`¿Eliminar a ${p.nombre}?`)) upd("profesores", profesores.filter(x=>x.id!==p.id)); };
+
+  const orden = (id) => { const i=(materias||[]).findIndex(m=>m.id===id); return i<0?999:i; };
+  const lista = [...profesores].sort((a,b)=>orden(a.materiaId)-orden(b.materiaId) || (a.nombre||"").localeCompare(b.nombre||""));
+  const sinProf = (materias||[]).filter(m=>!profesores.some(p=>p.materiaId===m.id));
+
+  const iniciales = (n) => (n||"").replace(/^(profesor(a)?|profe|prof\.?|lic\.?|dr\.?|dra\.?)\s+/i,"").trim().split(/\s+/).slice(0,2).map(w=>(w[0]||"").toUpperCase()).join("") || "?";
+  const hoy = today();
+  const proxima = (matId) => (agenda||[])
+    .filter(a=>a.materiaId===matId && a.tipo!=="Tarea" && a.fecha>=hoy && a.estado!=="Evaluado")
+    .sort((a,b)=>a.fecha.localeCompare(b.fecha))[0];
+  const cuando = (f) => { const d=Math.round((new Date(f+"T00:00")-new Date(hoy+"T00:00"))/864e5); return d===0?"hoy":d===1?"mañana":`en ${d} días`; };
+  const colP = (v) => v>=7?"var(--ok-fg)":v>=6?"var(--warn-fg)":"var(--danger-fg)";
+
   return (
     <div>
-      <div className="sec-title"><span className="sec-ic"><Icon name="users" size={19}/></span>Profesores</div>
-      <div className="sec-sub">Información de tus docentes.</div>
-      <div className="card" style={{marginBottom:12}}>
-        <div style={{fontWeight:600,fontSize:13,marginBottom:8,color:t.text}}>{edit?"Editar":"Agregar"} profesor</div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
-          <div><div className="lbl">Materia</div>
-            <select className="inp" value={form.materiaId} onChange={e=>setForm(f=>({...f,materiaId:e.target.value}))}>
-              <option value="">Seleccioná...</option>
-              {(materias||[]).map(m=><option key={m.id} value={m.id}>{m.nombre}</option>)}
-            </select>
-          </div>
-          <div><div className="lbl">Nombre</div><input className="inp" value={form.nombre} onChange={e=>setForm(f=>({...f,nombre:e.target.value}))} placeholder="Prof. García"/></div>
-          <div><div className="lbl">Email (opt.)</div><input className="inp" type="email" value={form.email} onChange={e=>setForm(f=>({...f,email:e.target.value}))}/></div>
-          <div><div className="lbl">Estilo de evaluación</div><input className="inp" value={form.estilo} onChange={e=>setForm(f=>({...f,estilo:e.target.value}))} placeholder="Oral, múltiple choice..."/></div>
-          <div style={{gridColumn:"1/-1"}}><div className="lbl">Observaciones</div><textarea className="inp" rows={2} value={form.obs} onChange={e=>setForm(f=>({...f,obs:e.target.value}))} style={{resize:"vertical"}}/></div>
-        </div>
-        <div style={{display:"flex",gap:8,marginTop:8}}>
-          <button className="btn btn-primary" onClick={save}>{edit?"Guardar":"Agregar"}</button>
-          {edit&&<button className="btn btn-ghost" onClick={()=>{setEdit(null);setForm({materiaId:"",nombre:"",email:"",obs:"",estilo:""});}}>✕</button>}
-        </div>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4,flexWrap:"wrap",gap:8}}>
+        <div className="sec-title"><span className="sec-ic"><Icon name="users" size={19}/></span>Profesores</div>
+        <button className="btn btn-primary" onClick={()=>abrir(null)}><span className="seg-ic"><Icon name="plus" size={15}/></span>Agregar profesor</button>
       </div>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(250px,1fr))",gap:10}}>
-        {profesores.map(p=>(
-          <div key={p.id} className="card">
-            <div style={{display:"flex",alignItems:"center",gap:9,marginBottom:8}}>
-              <div style={{width:36,height:36,borderRadius:9,background:colMat(p.materiaId)+"22",display:"flex",alignItems:"center",justifyContent:"center",fontSize:17}}>👨‍🏫</div>
-              <div style={{flex:1}}><div style={{fontWeight:700,fontSize:13,color:t.text}}>{p.nombre}</div><div style={{fontSize:11,color:t.text3}}>{nomMat(p.materiaId)}</div></div>
-              <button className="btn btn-ghost" style={{padding:"3px 6px",fontSize:11}} onClick={()=>{setEdit(p.id);setForm({materiaId:p.materiaId,nombre:p.nombre,email:p.email,obs:p.obs,estilo:p.estilo});}}>✏️</button>
-              <button className="btn btn-danger" style={{padding:"3px 6px",fontSize:11}} onClick={()=>upd("profesores",profesores.filter(x=>x.id!==p.id))}>🗑</button>
+      <div className="sec-sub">Tus docentes, cómo evalúan y cómo te va con cada uno.</div>
+
+      {lista.length===0&&(
+        <div className="card" style={{textAlign:"center",padding:"34px 20px"}}>
+          <div style={{fontWeight:700,fontSize:16,color:t.text,marginBottom:4}}>Cargá a tus profesores</div>
+          <div style={{fontSize:13.5,color:t.text3,marginBottom:14}}>Guardá quién da cada materia, cómo evalúa y cómo contactarlo.</div>
+          <button className="btn btn-primary" onClick={()=>abrir(null)}>Agregar profesor</button>
+        </div>
+      )}
+
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(290px,1fr))",gap:14}}>
+        {lista.map(p=>{
+          const c = colMat(p.materiaId), prom = promedioMat(p.materiaId), prox = proxima(p.materiaId);
+          const estilos = (p.estilo||"").split(/[,;·]+/).map(s=>s.trim()).filter(Boolean);
+          return (
+            <div key={p.id} className="card" style={{display:"flex",flexDirection:"column",gap:12}}>
+              <div style={{display:"flex",alignItems:"center",gap:12}}>
+                <div style={{width:44,height:44,borderRadius:14,background:`color-mix(in srgb, ${c} 16%, transparent)`,color:c,display:"grid",placeItems:"center",fontWeight:800,fontSize:15,flexShrink:0}}>{iniciales(p.nombre)}</div>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontWeight:700,fontSize:15,color:t.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{p.nombre}</div>
+                  <div style={{display:"flex",alignItems:"center",gap:6,fontSize:12.5,color:t.text3}}><span style={{width:8,height:8,borderRadius:"50%",background:c}}/>{nomMat(p.materiaId)}</div>
+                </div>
+                <button className="icon-btn" aria-label="Editar" title="Editar" style={{width:32,height:32}} onClick={()=>abrir(p)}><Icon name="edit" size={15}/></button>
+                <button className="icon-btn" aria-label="Eliminar" title="Eliminar" style={{width:32,height:32,color:"var(--danger-fg)"}} onClick={()=>borrar(p)}><Icon name="trash" size={15}/></button>
+              </div>
+              {(prom!=null||prox)&&(
+                <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                  {prom!=null&&<span className="chip" style={{background:t.hover,color:t.text2}}>Promedio <b style={{fontFamily:"'DM Mono',monospace",color:colP(prom),marginLeft:3}}>{fmtP(prom)}</b></span>}
+                  {prox&&<span className="chip" style={{background:"var(--accent-bg, "+t.hover+")",color:"var(--accent)"}} title={prox.titulo}>{prox.tipo==="Evaluación"?"Evaluación":prox.tipo} {cuando(prox.fecha)}</span>}
+                </div>
+              )}
+              {estilos.length>0&&(
+                <div>
+                  <div style={{fontSize:10.5,fontWeight:700,color:t.text4,textTransform:"uppercase",letterSpacing:".06em",marginBottom:5}}>Cómo evalúa</div>
+                  <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{estilos.map(s=><span key={s} className="chip" style={{background:"var(--violet-bg)",color:"var(--violet-fg)"}}>{s}</span>)}</div>
+                </div>
+              )}
+              {p.obs&&<div style={{fontSize:13,color:t.text2,background:t.hover,borderRadius:10,padding:"8px 11px",lineHeight:1.5,whiteSpace:"pre-wrap"}}>{p.obs}</div>}
+              {p.email&&(
+                <a href={`mailto:${p.email}`} style={{display:"inline-flex",alignItems:"center",gap:7,fontSize:13,color:"var(--accent)",textDecoration:"none",fontWeight:600,wordBreak:"break-all"}}>
+                  <Icon name="message" size={14}/>{p.email}
+                </a>
+              )}
             </div>
-            {p.email&&<div style={{fontSize:11,color:"var(--accent)",marginBottom:3}}>📧 {p.email}</div>}
-            {p.estilo&&<div style={{fontSize:11,color:t.text3,marginBottom:3}}>📋 {p.estilo}</div>}
-            {p.obs&&<div style={{fontSize:11,color:t.text3,background:t.hover,borderRadius:7,padding:"5px 9px"}}>{p.obs}</div>}
-          </div>
-        ))}
+          );
+        })}
       </div>
+
+      {sinProf.length>0&&lista.length>0&&(
+        <div className="card" style={{marginTop:16}}>
+          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:4}}>Materias sin profesor cargado</div>
+          <div style={{fontSize:12.5,color:t.text3,marginBottom:10}}>Tocá una para agregarlo.</div>
+          <div style={{display:"flex",gap:7,flexWrap:"wrap"}}>
+            {sinProf.map(m=>(
+              <button key={m.id} className="est-chip" onClick={()=>abrir(null,m.id)}>
+                <span style={{width:9,height:9,borderRadius:"50%",background:m.color}}/>{m.nombre}<Icon name="plus" size={12}/>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {modal&&(
+        <div className="modal-bg" onClick={cerrar}>
+          <div className="modal" style={{maxWidth:460}} onClick={e=>e.stopPropagation()}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
+              <div style={{fontWeight:800,fontSize:16,color:t.text}}>{modal.id?"Editar profesor":"Agregar profesor"}</div>
+              <button className="icon-btn" aria-label="Cerrar" onClick={cerrar}><Icon name="x" size={16}/></button>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <div style={{gridColumn:"1/-1"}}><div className="lbl">Materia</div>
+                <select className={`inp${intento&&!form.materiaId?" err":""}`} value={form.materiaId} onChange={e=>setForm(f=>({...f,materiaId:e.target.value}))}>
+                  <option value="">Elegí una materia…</option>
+                  {(materias||[]).map(m=><option key={m.id} value={m.id}>{m.nombre}</option>)}
+                </select>
+              </div>
+              <div style={{gridColumn:"1/-1"}}><div className="lbl">Nombre</div>
+                <input className={`inp${intento&&!form.nombre.trim()?" err":""}`} value={form.nombre} placeholder="Ej: Prof. García" autoFocus onChange={e=>setForm(f=>({...f,nombre:e.target.value}))}/>
+              </div>
+              <div style={{gridColumn:"1/-1"}}><div className="lbl">Email (opcional)</div>
+                <input className="inp" type="email" value={form.email} placeholder="nombre@escuela.edu.ar" onChange={e=>setForm(f=>({...f,email:e.target.value}))}/>
+              </div>
+              <div style={{gridColumn:"1/-1"}}><div className="lbl">Cómo evalúa (separá con comas)</div>
+                <input className="inp" value={form.estilo} placeholder="Oral, múltiple choice, trabajos prácticos" onChange={e=>setForm(f=>({...f,estilo:e.target.value}))}/>
+              </div>
+              <div style={{gridColumn:"1/-1"}}><div className="lbl">Observaciones</div>
+                <textarea className="inp" rows={3} value={form.obs} style={{resize:"vertical",fontFamily:"inherit"}} placeholder="Qué le gusta, cómo corrige, cuándo responde…" onChange={e=>setForm(f=>({...f,obs:e.target.value}))}/>
+              </div>
+            </div>
+            <div style={{display:"flex",gap:8,marginTop:14}}>
+              <button data-enter="1" className="btn btn-primary" style={{flex:1}} onClick={save}>{modal.id?"Guardar cambios":"Agregar"}</button>
+              <button className="btn btn-ghost" onClick={cerrar}>Cancelar</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
 
 // ════════════════════════════════════════════════════════════════════════════
 // HORARIO
@@ -3967,142 +4221,224 @@ function Horario({materias,horario:horarioRaw,upd,colMat,nomMat,tema:t}) {
 // ════════════════════════════════════════════════════════════════════════════
 // ESTADÍSTICAS
 // ════════════════════════════════════════════════════════════════════════════
-function Estadisticas({materias,promedioMat,calificaciones,config,tema:t}) {
-  const allP=( materias||[]).map(m=>({m,v:promedioMat(m.id)})).filter(x=>x.v!==null).sort((a,b)=>b.v-a.v);
-  const pred=matId=>{
-    const vs=[1,2,3].map(t2=>promedioMat(matId,t2)).filter(v=>v!==null);
-    if (vs.length<2) return null;
-    const tr=vs[vs.length-1]-vs[0];
-    return Math.min(10,Math.max(1,vs[vs.length-1]+tr*0.5)).toFixed(1);
-  };
+function Estadisticas({materias,promedioMat,infoTri,calificaciones,config,tema:t}) {
+  const [ocultas,setOcultas] = useState({});
+  const mats = (materias||[]).filter(m=>m.escala!=="literal");
+  const nLit = (materias||[]).length - mats.length;
+  const esN = c => c.valor!=="PENDIENTE" && String(c.valor).trim()!=="" && !isNaN(Number(c.valor));
+  const col = v => v==null ? t.text4 : v>=7 ? "var(--ok-fg)" : v>=6 ? "var(--warn-fg)" : "var(--danger-fg)";
+  const media = vs => { const a = vs.filter(v=>v!=null); return a.length ? a.reduce((x,y)=>x+y,0)/a.length : null; };
+
+  const filas = mats.map(m=>{
+    const tr = [1,2,3].map(n=>infoTri(m.id,n));
+    const fin = tr.map(x=>x.final);
+    const con = fin.map((v,i)=>v==null?null:v).filter(v=>v!=null);
+    const delta = con.length>=2 ? con[con.length-1]-con[con.length-2] : null;
+    return {m, tr, fin, anual:promedioMat(m.id), delta};
+  }).sort((a,b)=>(b.anual??-1)-(a.anual??-1));
+  const conDatos = filas.filter(f=>f.anual!=null);
+  const general = media(conDatos.map(f=>f.anual));
+  const generalTri = [0,1,2].map(i=>media(filas.map(f=>f.fin[i])));
+  const mejor = conDatos[0], peor = conDatos.length>1 ? conDatos[conDatos.length-1] : null;
+  const nEP = filas.reduce((n,f)=>n+f.tr.filter(x=>x.estado==="ep").length,0);
+
+  const avisos = [];
+  filas.forEach(f=>{
+    f.tr.forEach((x,i)=>{
+      if (x.estado==="ep") avisos.push({k:0,tono:"danger",txt:`${f.m.nombre} quedó en E.P. en el ${TRI_LBL[i]} (promedio ${fmtP(x.base)}).`});
+      else if (x.estado==="curso" && x.final<6) avisos.push({k:1,tono:"warn",txt:`${f.m.nombre} viene en ${fmtP(x.final)} en el ${TRI_LBL[i]}: todavía se puede levantar.`});
+    });
+    if (f.anual!=null && f.anual>=6 && f.anual<6.5) avisos.push({k:1,tono:"warn",txt:`${f.m.nombre} está justa: ${fmtP(f.anual)} de promedio anual.`});
+    if (f.delta!=null && f.delta<=-1) avisos.push({k:1,tono:"warn",txt:`${f.m.nombre} bajó ${fmtP(-f.delta)} puntos respecto del trimestre anterior.`});
+    if (f.delta!=null && f.delta>=1)  avisos.push({k:2,tono:"ok",txt:`${f.m.nombre} subió ${fmtP(f.delta)} puntos respecto del trimestre anterior.`});
+  });
+  avisos.sort((a,b)=>a.k-b.k);
+
+  // Gráfico de evolución
+  const W=600,H=250,L=34,R=26,T=14,B=30, paso=(H-T-B)/9;
+  const X = i => L + i*((W-L-R)/2), Y = v => T + (10-v)*paso;
+  const trazo = vals => { let d="",prev=false; vals.forEach((v,i)=>{ if(v==null){prev=false;return;} d+=`${prev?"L":"M"} ${X(i)} ${Y(v)} `; prev=true; }); return d; };
+  const hayDatos = filas.some(f=>f.fin.some(v=>v!=null));
+
+  // Distribución y tipos
+  const numericas = (calificaciones||[]).filter(esN);
+  const dist = Array(11).fill(0);
+  numericas.forEach(c=>{ const v=Math.round(Number(c.valor)); if (v>=1&&v<=10) dist[v]++; });
+  const maxD = Math.max(1,...dist);
+  const aprob = numericas.filter(c=>Number(c.valor)>=6).length;
+  const porTipo = {};
+  numericas.forEach(c=>{ const k=c.tipo||"Otra"; (porTipo[k]=porTipo[k]||[]).push(Number(c.valor)); });
+  const tipos = Object.entries(porTipo).map(([k,vs])=>({k,n:vs.length,v:vs.reduce((a,b)=>a+b,0)/vs.length})).sort((a,b)=>b.v-a.v);
+
+  const celda = x => x.final==null ? <span style={{color:t.text4}}>—</span>
+    : x.estado==="ep" ? <span className="chip" style={{background:"var(--danger-bg)",color:"var(--danger-fg)"}} title={`Promedio ${fmtP(x.base)}`}>E.P.</span>
+    : <span style={{fontFamily:"'DM Mono',monospace",fontWeight:700,color:col(x.final)}} title={x.estado==="recuperado"?`Recuperado (promedio ${fmtP(x.base)})`:x.estado==="curso"?"Trimestre en curso":undefined}>
+        {fmtP(x.final)}{x.estado==="recuperado"&&<span style={{fontSize:10}}> ↺</span>}{x.estado==="curso"&&<span style={{color:t.text4,fontSize:10}}> *</span>}
+      </span>;
+  const tend = d => d==null ? <span style={{color:t.text4}}>—</span>
+    : Math.abs(d)<0.25 ? <span style={{color:t.text3,fontSize:12}}>→ igual</span>
+    : d>0 ? <span style={{color:"var(--ok-fg)",fontWeight:700,fontSize:12}}>↑ +{fmtP(d)}</span>
+    : <span style={{color:"var(--danger-fg)",fontWeight:700,fontSize:12}}>↓ −{fmtP(-d)}</span>;
 
   const imprimirAnual = () => {
-    const filas = (materias||[]).map(m=>{
-      const vs = [1,2,3].map(t2=>promedioMat(m.id,t2));
-      const anual = promedioMat(m.id);
-      const p = pred(m.id);
-      return `<tr>
-        <td>${m.nombre}</td>
-        <td>${vs[0]?vs[0].toFixed(1):"—"}</td>
-        <td>${vs[1]?vs[1].toFixed(1):"—"}</td>
-        <td>${vs[2]?vs[2].toFixed(1):"—"}</td>
-        <td style="font-weight:700">${anual?anual.toFixed(2):"—"}</td>
-        <td style="color:#8B5CF6">${p?`~${p}`:"—"}</td>
-      </tr>`;
-    }).join("");
+    const cel = x => x.final==null ? "—" : x.estado==="ep" ? "E.P." : fmtP(x.final);
+    const rows = filas.map(f=>`<tr><td>${f.m.nombre}</td><td>${cel(f.tr[0])}</td><td>${cel(f.tr[1])}</td><td>${cel(f.tr[2])}</td><td style="font-weight:700">${f.anual!=null?f.anual.toFixed(2):"—"}</td></tr>`).join("");
     const w = window.open("","_blank");
-    w.document.write(`<!DOCTYPE html><html><head><title>EduTrack — Resumen Anual</title>
+    if (!w) { avisar("El navegador bloqueó la ventana. Permití las ventanas emergentes para imprimir."); return; }
+    w.document.write(`<!DOCTYPE html><html><head><title>EduTrack — Resumen anual</title>
       <style>body{font-family:sans-serif;padding:32px;color:#0F172A}h1{font-size:20px;margin-bottom:4px}h2{font-size:14px;color:#64748B;font-weight:400;margin-bottom:24px}
       table{width:100%;border-collapse:collapse}th{text-align:left;font-size:11px;color:#94A3B8;text-transform:uppercase;padding:6px 10px;border-bottom:2px solid #F1F5F9}
       td{padding:8px 10px;font-size:13px;border-bottom:1px solid #F8FAFC}</style></head>
-      <body><h1>📈 EduTrack — Resumen Anual</h1>
-      <h2>${config?.alumno} · ${config?.nombre} · ${config?.anio}</h2>
-      <table><thead><tr><th>Materia</th><th>1°T</th><th>2°T</th><th>3°T</th><th>Promedio</th><th>Predicción</th></tr></thead>
-      <tbody>${filas}</tbody></table>
+      <body><h1>EduTrack — Resumen anual</h1>
+      <h2>${config?.alumno||""} · ${config?.nombre||""} · ${config?.anio||""}</h2>
+      <table><thead><tr><th>Materia</th><th>1°T</th><th>2°T</th><th>3°T</th><th>Promedio anual</th></tr></thead>
+      <tbody>${rows}</tbody></table>
+      <p style="font-size:12px;margin-top:14px">Promedio general: <b>${general!=null?general.toFixed(2):"—"}</b></p>
       <p style="font-size:11px;color:#94A3B8">Generado por EduTrack · ${new Date().toLocaleDateString("es-AR")}</p>
       <script>window.onload=function(){window.print();}<\/script>
       </body></html>`);
     w.document.close();
   };
 
+  const tt = {danger:["var(--danger-bg)","var(--danger-fg)","var(--danger-bd)"],warn:["var(--warn-bg)","var(--warn-fg)","var(--warn-bd)"],ok:["var(--ok-bg)","var(--ok-fg)","var(--ok-bd)"]};
+  const ttl = {fontWeight:700,fontSize:14,color:t.text,marginBottom:12};
+
   return (
     <div>
       <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:4,flexWrap:"wrap",gap:8}}>
         <div className="sec-title"><span className="sec-ic"><Icon name="trending" size={19}/></span>Estadísticas</div>
-        <button className="btn btn-ghost" onClick={imprimirAnual}>🖨️ Imprimir / PDF</button>
+        <button className="btn btn-ghost" onClick={imprimirAnual}><span className="seg-ic"><Icon name="file" size={15}/></span>Imprimir / PDF</button>
       </div>
-      <div className="sec-sub">Rendimiento, comparaciones y predicciones.</div>
-      <div className="g2" style={{marginBottom:14}}>
-        <div className="card">
-          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}>🏆 Ranking de Materias</div>
-          {allP.length===0&&<div style={{color:t.text4,fontSize:13}}>Sin datos.</div>}
-          {allP.map((x,i)=>(
-            <div key={x.m.id} style={{display:"flex",alignItems:"center",gap:10,marginBottom:9}}>
-              <span style={{width:19,height:19,borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,fontWeight:700,flexShrink:0,
-                background:i===0?"var(--warn-bg)":i===1?"var(--hover)":i===2?"var(--danger-bg)":t.hover,
-                color:i===0?"var(--warn-fg)":t.text3}}>{i+1}</span>
-              <div style={{flex:1}}>
-                <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
-                  <span style={{fontSize:12,fontWeight:500,color:t.text2}}>{x.m.nombre}</span>
-                  <span style={{fontSize:12,fontWeight:800,fontFamily:"'DM Mono',monospace",color:x.m.color}}>{x.v.toFixed(2)}</span>
-                </div>
-                <div style={{height:4,background:t.hover,borderRadius:99}}><div style={{width:`${x.v/10*100}%`,height:"100%",borderRadius:99,background:x.m.color}}/></div>
+      <div className="sec-sub">Cómo venís en el año: promedios, evolución y qué mirar de cerca.</div>
+
+      <div className="gst" style={{marginBottom:16}}>
+        <KPI label="Promedio general" value={general!=null?general.toFixed(2):"—"} color={col(general)} sub="promedio de tus materias" big icon="award" tema={t}/>
+        <KPI label="Mejor materia" value={mejor?fmtP(mejor.anual):"—"} color="var(--ok-fg)" sub={mejor?mejor.m.nombre:"Sin datos"} icon="trending" tema={t}/>
+        <KPI label="A reforzar" value={peor?fmtP(peor.anual):"—"} color={peor?col(peor.anual):t.text4} sub={peor?peor.m.nombre:"Sin datos"} icon="chart" tema={t}/>
+        <KPI label="En E.P." value={nEP} color={nEP?"var(--danger-fg)":"var(--ok-fg)"} sub={nEP?(nEP===1?"materia en proceso":"casos en proceso"):"ninguna en proceso"} icon="alert" tema={t}/>
+      </div>
+
+      {avisos.length>0&&(
+        <div className="card" style={{marginBottom:16}}>
+          <div style={ttl}>Para tener en cuenta</div>
+          <div style={{display:"flex",flexDirection:"column",gap:7}}>
+            {avisos.slice(0,6).map((a,i)=>(
+              <div key={i} style={{display:"flex",gap:10,alignItems:"flex-start",background:tt[a.tono][0],border:`1px solid ${tt[a.tono][2]}`,color:tt[a.tono][1],borderRadius:12,padding:"9px 12px",fontSize:13,fontWeight:500,lineHeight:1.4}}>
+                <span style={{flexShrink:0,marginTop:1}}><Icon name={a.tono==="ok"?"check":"alert"} size={15}/></span>{a.txt}
               </div>
-            </div>
-          ))}
-        </div>
-        <div className="card">
-          <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="chart" size={15}/></span>Comparación Trimestral</div>
-          <div className="tscroll">
-            <table>
-              <thead><tr>
-                <th>Materia</th><th style={{textAlign:"center"}}>1°T</th>
-                <th style={{textAlign:"center"}}>2°T</th><th style={{textAlign:"center"}}>3°T</th>
-                <th style={{textAlign:"center"}}>Pred.</th>
-              </tr></thead>
-              <tbody>
-                {(materias||[]).map(m=>{
-                  const vs=[1,2,3].map(t2=>promedioMat(m.id,t2)); const p=pred(m.id);
-                  return (
-                    <tr key={m.id}>
-                      <td><div style={{display:"flex",alignItems:"center",gap:5}}>
-                        <div style={{width:6,height:6,borderRadius:"50%",background:m.color,flexShrink:0}}/>
-                        <span style={{fontSize:11,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:80,color:t.text2}}>{m.nombre}</span>
-                      </div></td>
-                      {vs.map((v,i)=>(
-                        <td key={i} style={{textAlign:"center",fontFamily:"'DM Mono',monospace",fontSize:13,fontWeight:700,
-                          color:v?(v>=7?"var(--ok-fg)":v>=6?"var(--warn-fg)":"var(--danger-fg)"):t.text4}}>
-                          {v?fmtP(v):"—"}
-                        </td>
-                      ))}
-                      <td style={{textAlign:"center",fontFamily:"'DM Mono',monospace",fontSize:12,color:p?"#8B5CF6":t.text4,fontWeight:700}}>
-                        {p?`~${p}`:"—"}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            ))}
           </div>
-          <div style={{marginTop:6,fontSize:10,color:t.text4}}>* (~) Predicción basada en tendencia trimestral.</div>
         </div>
-      </div>
-      <div className="card">
-        <div style={{fontWeight:700,fontSize:14,marginBottom:12,color:t.text}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="trending" size={15}/></span>Evolución por Materia</div>
-        <div style={{overflowX:"auto"}}>
-          <svg width="100%" height="190" viewBox="0 0 540 175" preserveAspectRatio="xMidYMid meet" style={{minWidth:280}}>
+      )}
+
+      <div className="card" style={{marginBottom:16}}>
+        <div style={ttl}>Evolución por trimestre</div>
+        {!hayDatos ? <div style={{color:t.text4,fontSize:13}}>Cargá notas para ver cómo evolucionan tus materias.</div> : (<>
+          <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{display:"block",maxHeight:300}} role="img" aria-label="Evolución de los promedios por trimestre">
+            <rect x={L} y={Y(6)} width={W-L-R} height={H-B-Y(6)} fill="var(--danger-fg)" opacity={0.06}/>
             {[2,4,6,8,10].map(v=>(
               <g key={v}>
-                <line x1={34} y1={175-v*15} x2={520} y2={175-v*15} stroke={t.border} strokeWidth={1}/>
-                <text x={26} y={175-v*15+4} textAnchor="end" fontSize={8} fill={t.text4}>{v}</text>
+                <line x1={L} y1={Y(v)} x2={W-R} y2={Y(v)} stroke={t.border} strokeWidth={v===6?1.5:1} strokeDasharray={v===6?"5 4":undefined}/>
+                <text x={L-8} y={Y(v)+4} textAnchor="end" fontSize={11} fill={t.text4}>{v}</text>
               </g>
             ))}
-            {[1,2,3].map(t2=>(
-              <text key={t2} x={34+(t2-1)*243} y={188} fontSize={8} fill={t.text4} textAnchor="middle">{TRI_LBL[t2-1]}</text>
+            {[0,1,2].map(i=><text key={i} x={X(i)} y={H-8} textAnchor="middle" fontSize={12} fill={t.text3}>{TRI_LBL[i]}</text>)}
+            {filas.filter(f=>!ocultas[f.m.id]).map(f=>(
+              <g key={f.m.id}>
+                <path d={trazo(f.fin)} fill="none" stroke={f.m.color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" opacity={0.9}/>
+                {f.fin.map((v,i)=>v==null?null:(
+                  <circle key={i} cx={X(i)} cy={Y(v)} r={4} fill={f.m.color} stroke={t.card} strokeWidth={1.5}><title>{f.m.nombre} · {TRI_LBL[i]}: {fmtP(v)}</title></circle>
+                ))}
+              </g>
             ))}
-            {(materias||[]).slice(0,6).map(m=>{
-              const pts=[1,2,3].map((t2,i)=>{const v=promedioMat(m.id,t2);return v?{x:34+i*243,y:175-v*15}:null;}).filter(Boolean);
-              if (pts.length<2) return null;
-              const d=pts.map((p,i)=>`${i===0?"M":"L"} ${p.x} ${p.y}`).join(" ");
-              return (
-                <g key={m.id}>
-                  <path d={d} fill="none" stroke={m.color} strokeWidth={2} strokeLinecap="round"/>
-                  {pts.map((p,i)=>(
-                    <circle key={i} cx={p.x} cy={p.y} r={4} fill={m.color} stroke={t.card} strokeWidth={1.5}>
-                      <title>{m.nombre}: {promedioMat(m.id,i+1)?.toFixed(1)}</title>
-                    </circle>
-                  ))}
-                </g>
-              );
-            })}
+            {!ocultas.general&&(
+              <g>
+                <path d={trazo(generalTri)} fill="none" stroke={t.text} strokeWidth={2.6} strokeDasharray="7 5" strokeLinecap="round"/>
+                {generalTri.map((v,i)=>v==null?null:(
+                  <g key={i}>
+                    <circle cx={X(i)} cy={Y(v)} r={5.5} fill={t.card} stroke={t.text} strokeWidth={2.2}><title>Promedio general · {TRI_LBL[i]}: {v.toFixed(2)}</title></circle>
+                    <text x={X(i)} y={Y(v)-11} textAnchor="middle" fontSize={12} fontWeight={700} fill={t.text}>{v.toFixed(1)}</text>
+                  </g>
+                ))}
+              </g>
+            )}
           </svg>
-          <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:4}}>
-            {(materias||[]).slice(0,6).map(m=>(
-              <div key={m.id} style={{display:"flex",alignItems:"center",gap:4,fontSize:11,color:t.text3}}>
-                <div style={{width:12,height:2,background:m.color,borderRadius:99}}/>{m.nombre}
-              </div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:7,marginTop:10}}>
+            <button className="est-chip" onClick={()=>setOcultas(o=>({...o,general:!o.general}))} style={{opacity:ocultas.general?.45:1,fontWeight:700}} aria-pressed={!ocultas.general}>
+              <span style={{width:14,borderTop:`2.5px dashed ${t.text}`}}/>General
+            </button>
+            {filas.map(f=>(
+              <button key={f.m.id} className="est-chip" onClick={()=>setOcultas(o=>({...o,[f.m.id]:!o[f.m.id]}))} style={{opacity:ocultas[f.m.id]?.45:1}} aria-pressed={!ocultas[f.m.id]}>
+                <span style={{width:9,height:9,borderRadius:"50%",background:f.m.color}}/>{f.m.nombre}
+              </button>
             ))}
           </div>
+          <div style={{fontSize:11.5,color:t.text4,marginTop:8}}>Tocá una materia para mostrarla u ocultarla. La zona roja es por debajo de 6.</div>
+        </>)}
+      </div>
+
+      <div className="card" style={{marginBottom:16}}>
+        <div style={ttl}>Materias</div>
+        <div className="tscroll">
+          <table>
+            <thead><tr>
+              <th>Materia</th><th style={{textAlign:"center"}}>1°T</th><th style={{textAlign:"center"}}>2°T</th><th style={{textAlign:"center"}}>3°T</th>
+              <th style={{textAlign:"center"}}>Anual</th><th style={{textAlign:"center"}}>Tendencia</th>
+            </tr></thead>
+            <tbody>
+              {filas.map((f,i)=>(
+                <tr key={f.m.id}>
+                  <td><div style={{display:"flex",alignItems:"center",gap:8}}>
+                    <span style={{width:20,textAlign:"right",fontSize:11,color:t.text4,fontWeight:700}}>{f.anual!=null?i+1:""}</span>
+                    <span style={{width:8,height:8,borderRadius:"50%",background:f.m.color,flexShrink:0}}/>
+                    <span style={{fontSize:13,fontWeight:600,color:t.text}}>{f.m.nombre}</span>
+                  </div></td>
+                  {f.tr.map((x,k)=><td key={k} style={{textAlign:"center",fontSize:13}}>{celda(x)}</td>)}
+                  <td style={{textAlign:"center",fontFamily:"'DM Mono',monospace",fontWeight:800,fontSize:14,color:col(f.anual)}}>{f.anual!=null?fmtP(f.anual):"—"}</td>
+                  <td style={{textAlign:"center"}}>{tend(f.delta)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div style={{marginTop:8,fontSize:11.5,color:t.text4,lineHeight:1.6}}>
+          Ordenadas de mayor a menor promedio anual. * trimestre en curso · ↺ recuperado · E.P. en proceso.
+          {nLit>0&&<> Las materias con escala literal no entran en las estadísticas.</>}
+        </div>
+      </div>
+
+      <div className="g2">
+        <div className="card">
+          <div style={ttl}>Distribución de notas</div>
+          {numericas.length===0 ? <div style={{color:t.text4,fontSize:13}}>Sin notas todavía.</div> : (<>
+            <div style={{display:"flex",alignItems:"flex-end",gap:5,height:120}}>
+              {[1,2,3,4,5,6,7,8,9,10].map(n=>(
+                <div key={n} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-end",height:"100%"}} title={`${dist[n]} ${dist[n]===1?"nota":"notas"} de ${n}`}>
+                  <span style={{fontSize:11,fontWeight:700,color:dist[n]?t.text2:t.text4,marginBottom:3}}>{dist[n]||""}</span>
+                  <div style={{width:"100%",height:`${Math.max(dist[n]?6:2,dist[n]/maxD*88)}px`,borderRadius:6,background:n>=7?"var(--ok-fg)":n===6?"var(--warn-fg)":"var(--danger-fg)",opacity:dist[n]?1:.25}}/>
+                </div>
+              ))}
+            </div>
+            <div style={{display:"flex",gap:5,marginTop:5}}>{[1,2,3,4,5,6,7,8,9,10].map(n=><span key={n} style={{flex:1,textAlign:"center",fontSize:11,color:t.text3,fontFamily:"'DM Mono',monospace"}}>{n}</span>)}</div>
+            <div style={{marginTop:10,fontSize:13,color:t.text2}}>{aprob} de {numericas.length} notas aprobadas ({Math.round(aprob/numericas.length*100)}%).</div>
+          </>)}
+        </div>
+        <div className="card">
+          <div style={ttl}>Promedio por tipo de evaluación</div>
+          {tipos.length===0 ? <div style={{color:t.text4,fontSize:13}}>Sin notas todavía.</div> : (<>
+            <div style={{display:"flex",flexDirection:"column",gap:10}}>
+              {tipos.map(x=>(
+                <div key={x.k}>
+                  <div style={{display:"flex",justifyContent:"space-between",marginBottom:3,fontSize:13}}>
+                    <span style={{color:t.text2,fontWeight:500}}>{x.k} <span style={{color:t.text4,fontSize:11}}>({x.n})</span></span>
+                    <span style={{fontFamily:"'DM Mono',monospace",fontWeight:700,color:col(x.v)}}>{x.v.toFixed(2)}</span>
+                  </div>
+                  <div style={{height:7,background:t.hover,borderRadius:99}}><div style={{width:`${x.v/10*100}%`,height:"100%",borderRadius:99,background:col(x.v)}}/></div>
+                </div>
+              ))}
+            </div>
+            {tipos.length>1&&<div style={{marginTop:10,fontSize:13,color:t.text2}}>Te va mejor en <b>{tipos[0].k}</b> y más flojo en <b>{tipos[tipos.length-1].k}</b>.</div>}
+          </>)}
         </div>
       </div>
     </div>
