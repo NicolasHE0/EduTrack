@@ -110,6 +110,9 @@ const COLORES    = ["#3B82F6","#10B981","#F59E0B","#EF4444","#8B5CF6","#EC4899",
 const MOTIVATIONS= ["El esfuerzo de hoy es el éxito de mañana.","Cada página que estudiás te acerca a tu meta.","La constancia vence al talento cuando el talento no es constante.","No se trata de ser el mejor, sino de ser mejor que ayer.","Estudiar es invertir en la única cosa que nadie puede quitarte."];
 const DIAS       = ["Lunes","Martes","Miércoles","Jueves","Viernes"];
 const HORAS      = ["7:15","8:00","8:45","9:30","10:15","11:00","11:30","12:15","13:00","13:45","14:30","15:15","16:00","16:45","17:30"];
+// Cuánto vale una falta: usa "valor" (1, 0,5, 0,25…) y, en registros viejos, "media"; la tardanza no cuenta
+const valorFalta = (a) => a.tipo==="tardanza" ? 0
+  : (a.valor!==undefined && a.valor!=="" && !isNaN(Number(a.valor))) ? Number(a.valor) : (a.media ? 0.5 : 1);
 const TIPOS_EVAL = ["Escrita","Oral","Práctica","Conceptual","Desempeño Global","TP"];
 const TRI_LBL    = ["1° Trimestre","2° Trimestre","3° Trimestre"];
 
@@ -1251,7 +1254,7 @@ function Hoy({materias,agenda,horario,diasEspeciales,config,upd,colMat,nomMat,go
 // ════════════════════════════════════════════════════════════════════════════
 function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,promedioMat,colMat,nomMat,config,enlaces,trimestres,horario,diasEspeciales,tema:t}) {
   const mot    = MOTIVATIONS[new Date().getDay()%MOTIVATIONS.length];
-  const inasT  = (asistencia||[]).reduce((acc,a)=>a.tipo==="tardanza"?acc:acc+(a.media?0.5:1),0);
+  const inasT  = Math.round((asistencia||[]).reduce((acc,a)=>acc+valorFalta(a),0)*100)/100;
   const tard   = (asistencia||[]).filter(a=>a.tipo==="tardanza").length;
   const pct    = Math.max(0,(180-inasT)/180*100).toFixed(1);
   const rendC  = promedioGeneral>=8?"#10B981":promedioGeneral>=6?"#F59E0B":"#EF4444";
@@ -3658,11 +3661,7 @@ function Asistencia({materias,asistencia:asistenciaRaw,asistenciaMateria:asmRaw,
   const [showLim, setShowLim] = useState(false);
 
   // Calcular total con medias (cada media = 0.5)
-  const calcTotal = (arr) => arr.reduce((acc,a) => {
-    if (a.tipo==="tardanza") return acc;
-    if (a.valor !== undefined) return acc + Number(a.valor);
-    return acc + (a.media ? 0.5 : 1);
-  }, 0);
+  const calcTotal = (arr) => Math.round(arr.reduce((acc,a) => acc + valorFalta(a), 0)*100)/100;
 
   const total   = calcTotal(asistencia);
   const inasJ   = asistencia.filter(a=>a.tipo==="inasistencia_j"&&Number(a.valor??(a.media?0.5:1))===1).length;
