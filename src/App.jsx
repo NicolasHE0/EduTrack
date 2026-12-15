@@ -113,6 +113,15 @@ const HORAS      = ["7:15","8:00","8:45","9:30","10:15","11:00","11:30","12:15",
 // Cuánto vale una falta: usa "valor" (1, 0,5, 0,25…) y, en registros viejos, "media"; la tardanza no cuenta
 const valorFalta = (a) => a.tipo==="tardanza" ? 0
   : (a.valor!==undefined && a.valor!=="" && !isNaN(Number(a.valor))) ? Number(a.valor) : (a.media ? 0.5 : 1);
+// Avisos de Google Calendar para cada ítem de la Agenda (eventos de día completo: se cuentan desde las 00:00 de ese día)
+//   3 días antes a las 18:00 = 2 días y 6 h antes → 3240 min · 1 día antes a las 16:00 = 8 h antes → 480 min
+const RECORDATORIOS_GCAL = {
+  useDefault: false,
+  overrides: [
+    { method:"popup", minutes: 3240 },
+    { method:"popup", minutes: 480 },
+  ],
+};
 const TIPOS_EVAL = ["Escrita","Oral","Práctica","Conceptual","Desempeño Global","TP"];
 const TRI_LBL    = ["1° Trimestre","2° Trimestre","3° Trimestre"];
 
@@ -735,68 +744,6 @@ export default function App() {
     config: { ...glob.config, anio: cicloActivo || anioActual() },
     enlaces: glob.enlaces,
   }), [cycle, glob, cicloActivo]);
-
-  // ── Notificaciones del navegador ──────────────────────────────────────────
-  const pedirPermiso = useCallback(async () => {
-    if (!("Notification" in window)) return;
-    if (Notification.permission === "default") {
-      await Notification.requestPermission();
-    }
-  }, []);
-
-  const enviarNotif = useCallback((titulo, cuerpo, icono="🎓") => {
-    if (!("Notification" in window)) return;
-    if (Notification.permission !== "granted") return;
-    try {
-      new Notification(`${icono} ${titulo}`, {
-        body: cuerpo,
-        icon: "/icon-192.png",
-      });
-    } catch(e) { console.log("Notif error:", e); }
-  }, []);
-
-  // Pedir permiso al loguearse
-  useEffect(() => { if (user) pedirPermiso(); }, [user]);
-
-  // Revisar notificaciones una vez al día (al abrir la app)
-  // FIX: solo marcar como revisado DESPUÉS de que el permiso esté concedido
-  useEffect(() => {
-    if (!user || !data.agenda || !data.materias) return;
-    if (Notification.permission !== "granted") return;
-
-    const todayStr = today();
-    const lastCheck = localStorage.getItem("et_notif_check");
-    if (lastCheck === todayStr) return;
-
-    const pendientes = (data.agenda || []).filter(a => a.estado === "Pendiente");
-    const getNomMat  = id => (data.materias||[]).find(m=>m.id===id)?.nombre || "";
-    const enDias = n => {
-      const d = new Date();
-      d.setDate(d.getDate()+n);
-      return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-    };
-
-    let enviadas = 0;
-
-    [0,1,2,3].forEach(n => {
-      const fecha = enDias(n);
-      const msgs = {
-        0: (a) => [`¡Hoy! ${a.tipo}: ${a.titulo}`,         `${getNomMat(a.materiaId)} · ¡Es hoy!`],
-        1: (a) => [`Mañana: ${a.tipo} de ${getNomMat(a.materiaId)}`, `"${a.titulo}" es mañana. ¡Preparate!`],
-        2: (a) => [`En 2 días: ${a.tipo}`,                  `"${a.titulo}" — ${getNomMat(a.materiaId)}`],
-        3: (a) => [`En 3 días: ${a.tipo}`,                  `"${a.titulo}" se acerca. Empezá a prepararte.`],
-      };
-      pendientes.filter(a=>a.fecha===fecha).forEach(a => {
-        const [tit, cuerpo] = msgs[n](a);
-        enviarNotif(tit, cuerpo, a.tipo==="Evaluación"?"📝":"✏️");
-        enviadas++;
-      });
-    });
-
-    // Marcar como revisado hoy (aunque no haya notificaciones que mandar)
-    localStorage.setItem("et_notif_check", todayStr);
-
-  }, [user, data.agenda, data.materias, enviarNotif]);
 
   const {materias,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,recuperatorios} = data;
   // "Trabajo Práctico" y "TP" son lo mismo: se unifican como "TP" (también en notas ya guardadas)
@@ -3012,14 +2959,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
       description: item.detalle || "",
       start: { date: item.fecha },
       end:   { date: item.fecha },
-      reminders: {
-        useDefault: false,
-        overrides: [
-          { method:"popup", minutes: 3*24*60 },
-          { method:"popup", minutes: 1*24*60 },
-          { method:"popup", minutes: 0 },
-        ],
-      },
+      reminders: RECORDATORIOS_GCAL,
     };
     try {
       const res = await fetch("https://www.googleapis.com/calendar/v3/calendars/bbbe368ed691c23fb862f61a01160c3d7759f6632376cb041b3e6c0f2ddce788@group.calendar.google.com/events", {
@@ -3067,6 +3007,7 @@ function Agenda({materias,agenda:agendaRaw,calificaciones:calsRaw,diasEspeciales
       description: item.detalle || "",
       start: { date: item.fecha },
       end:   { date: item.fecha },
+      reminders: RECORDATORIOS_GCAL,
     };
     try {
       await fetch(`https://www.googleapis.com/calendar/v3/calendars/bbbe368ed691c23fb862f61a01160c3d7759f6632376cb041b3e6c0f2ddce788@group.calendar.google.com/events/${gcalId}`, {
