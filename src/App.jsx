@@ -141,6 +141,7 @@ const INIT = {
   diasEspeciales:[],
   objetivos:{},
   recuperatorios:[],
+  lema:null,
   enlaces:[],
   config:{nombre:"Mi Escuela",alumno:"Estudiante",anio:"2026",motivacion:true,darkMode:false},
 };
@@ -148,8 +149,11 @@ const INIT = {
 // ── Ciclos lectivos ───────────────────────────────────────────────────────────
 // Cada ciclo (2026, 2027…) vive en su propio documento: usuarios/{uid}/ciclos/{año}
 // Lo global (config, enlaces, bultos del archivo, lista de ciclos y ciclo activo) vive en usuarios/{uid}
-const CICLO_KEYS  = ["materias","calificaciones","agenda","asistencia","asistenciaMateria","profesores","horario","trimestres","diasEspeciales","objetivos","recuperatorios"];
+const CICLO_KEYS  = ["materias","calificaciones","agenda","asistencia","asistenciaMateria","profesores","horario","trimestres","diasEspeciales","objetivos","recuperatorios","lema"];
 const GLOBAL_KEYS = ["config","enlaces","bultos"];
+const LEMA_2026   = {texto:"Y no dejes que nadie te menosprecie por ser joven. Enseña a los creyentes con tu vida: con tu palabra, con tu conducta, con amor, con fe y con integridad.",ref:"1 Timoteo 4:12"};
+// lema = null → nunca configurado (el ciclo 2026 conserva el versículo original)
+const lemaEfectivo = (lema,anio) => { const l = lema ?? (String(anio)==="2026"?LEMA_2026:null); return l&&l.texto&&l.texto.trim() ? l : null; };
 const clone       = (x) => JSON.parse(JSON.stringify(x));
 const pickCiclo   = (d) => Object.fromEntries(CICLO_KEYS.map(k => [k, clone(d?.[k] ?? INIT[k])]));
 const CICLO_VACIO = pickCiclo({});
@@ -365,6 +369,38 @@ tr:hover td{background:${t.rowHover};}
 .ciclo-year{font-family:'DM Mono',monospace;font-weight:700;font-size:18px;color:${t.text};letter-spacing:-.02em;}
 
 /* Dashboard */
+.dh-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:6px;}
+.dh-date{font-size:13px;font-weight:600;color:${t.text3};}
+.dh-date::first-letter{text-transform:uppercase;}
+.dh-hello{font-size:28px;font-weight:800;letter-spacing:-.03em;line-height:1.15;color:${t.text};margin-top:2px;}
+.dh-ciclo{flex-shrink:0;font-size:12px;font-weight:700;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);padding:5px 12px;border-radius:99px;}
+.dh-quote{display:flex;align-items:center;gap:8px;font-size:13px;font-style:italic;color:${t.text3};margin:0 0 16px;line-height:1.45;}
+.dh-quote svg{flex-shrink:0;color:var(--accent);}
+.dh-lema{position:relative;margin-bottom:14px;padding:16px 20px 16px 24px;border-radius:16px;background:${t.card};border:1px solid ${t.border};overflow:hidden;}
+.dh-lema::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:linear-gradient(var(--accent),var(--violet-fg));}
+.dh-lema-k{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:6px;}
+.dh-lema-t{font-size:16px;line-height:1.6;color:${t.text};font-family:Georgia,'Times New Roman',serif;}
+.dh-lema-r{margin-top:8px;font-size:12px;font-weight:700;color:${t.text3};letter-spacing:.02em;}
+.dh-cab{display:flex;align-items:center;gap:9px;margin-bottom:14px;}
+.dh-cab-ic{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);}
+.dh-cab-t{font-weight:800;font-size:15px;color:${t.text};flex:1;}
+.dh-cab-x{font-size:12px;font-weight:600;color:${t.text3};}
+.dh-vacio{display:flex;flex-direction:column;gap:2px;padding:14px 16px;border-radius:12px;background:${t.hover};font-size:12px;color:${t.text3};}
+.dh-vacio b{font-size:13px;color:inherit;}
+.dh-blq{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;background:${t.hover};border:1.5px solid transparent;flex-wrap:wrap;}
+.dh-blq>div{min-width:0;}
+.dh-bar{width:4px;align-self:stretch;min-height:30px;border-radius:99px;flex-shrink:0;}
+.dh-blq-n{font-size:13px;font-weight:700;color:${t.text};}
+.dh-blq-h{font-size:11px;color:${t.text3};font-family:'DM Mono',monospace;margin-top:1px;}
+.dh-pill{font-size:10px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap;}
+.dh-prog{height:7px;border-radius:99px;background:${t.hover};overflow:hidden;}
+.dh-prog>div{height:100%;border-radius:99px;transition:width .4s;}
+.dh-foot{display:flex;align-items:center;gap:10px;margin-top:16px;padding-top:12px;border-top:1px solid ${t.border};}
+.dh-ev{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid ${t.border};}
+.dh-ev:last-child{border-bottom:none;}
+.dh-ev-ic{width:34px;height:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+.dh-link{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:12px;background:${t.hover};border:1px solid ${t.border};text-decoration:none;font-size:13px;font-weight:600;color:${t.text};}
+@media (max-width:760px){.dh-hello{font-size:23px;}.dh-lema-t{font-size:15px;}}
 .hero{position:relative;overflow:hidden;border-radius:22px;padding:24px 26px;margin-bottom:16px;color:#fff;background:linear-gradient(120deg,#4338CA 0%,#6D28D9 55%,#9333EA 100%);box-shadow:0 14px 34px rgba(79,70,229,.26);}
 .hero::before,.hero::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.09);pointer-events:none;}
 .hero::before{width:230px;height:230px;right:-60px;top:-100px;}
@@ -745,7 +781,7 @@ export default function App() {
     enlaces: glob.enlaces,
   }), [cycle, glob, cicloActivo]);
 
-  const {materias,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,recuperatorios} = data;
+  const {materias,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,recuperatorios,lema} = data;
   // "Trabajo Práctico" y "TP" son lo mismo: se unifican como "TP" (también en notas ya guardadas)
   const calificaciones = useMemo(() => (data.calificaciones||[]).map(c =>
     /^trabajos?\s+pr[aá]cticos?$/i.test((c.tipo||"").trim()) ? {...c, tipo:"TP"} : c), [data.calificaciones]);
@@ -942,7 +978,7 @@ export default function App() {
   ];
   const go = id => { setTab(id); setSideOpen(false); };
   const curPage = PAGES.find(p=>p.id===tab);
-  const sp = {materias,calificaciones,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,recuperatorios,upd,promedioMat,infoTri,colMat,nomMat,tema};
+  const sp = {materias,calificaciones,agenda,asistencia,asistenciaMateria,trimestres,diasEspeciales,config,objetivos,enlaces,horario,profesores,recuperatorios,lema,cicloActivo,upd,promedioMat,infoTri,colMat,nomMat,tema};
 
   const hoyAnio      = Number(anioActual());
   const cicloVigente = ciclos.includes(anioActual()) ? anioActual() : ciclos[ciclos.length - 1];
@@ -1199,302 +1235,212 @@ function Hoy({materias,agenda,horario,diasEspeciales,config,upd,colMat,nomMat,go
 // ════════════════════════════════════════════════════════════════════════════
 // DASHBOARD
 // ════════════════════════════════════════════════════════════════════════════
-function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,promedioMat,colMat,nomMat,config,enlaces,trimestres,horario,diasEspeciales,tema:t}) {
+function Dashboard({materias,calificaciones,agenda,asistencia,promedioGeneral,promedioMat,colMat,nomMat,config,enlaces,trimestres,horario,diasEspeciales,lema,cicloActivo,tema:t}) {
   const mot    = MOTIVATIONS[new Date().getDay()%MOTIVATIONS.length];
   const inasT  = Math.round((asistencia||[]).reduce((acc,a)=>acc+valorFalta(a),0)*100)/100;
   const tard   = (asistencia||[]).filter(a=>a.tipo==="tardanza").length;
   const pct    = Math.max(0,(180-inasT)/180*100).toFixed(1);
   const rendC  = promedioGeneral>=8?"#10B981":promedioGeneral>=6?"#F59E0B":"#EF4444";
-  const proxEv = [...(agenda||[])].filter(a=>a.fecha>=today()&&a.estado!=="Evaluado").sort((a,b)=>a.fecha.localeCompare(b.fecha)).slice(0,3);
+  const hoy    = today();
+  const proxEv = [...(agenda||[])].filter(a=>a.fecha>=hoy&&a.estado!=="Evaluado").sort((a,b)=>a.fecha.localeCompare(b.fecha)).slice(0,4);
+  const ms     = f => new Date(f+"T00:00").getTime();
+  const difD   = f => Math.round((ms(f)-ms(hoy))/864e5);
+  const dCorta = f => new Date(f+"T00:00").toLocaleDateString("es-AR",{day:"numeric",month:"short"}).replace(".","");
+  const lm     = lemaEfectivo(lema, cicloActivo||config?.anio);
 
-  // Saludo según hora
   const hora    = new Date().getHours();
   const saludo  = hora<12?"Buenos días":hora<19?"Buenas tardes":"Buenas noches";
-  const emojiH  = hora<12?"☀️":hora<19?"🌤️":"🌙";
   const nombre  = config?.alumno||"Estudiante";
   const fechaHoy= new Date().toLocaleDateString("es-AR",{weekday:"long",day:"numeric",month:"long"});
+  const pendientes = (agenda||[]).filter(a=>a.estado==="Pendiente").length;
 
-  // Trimestre actual y countdown
-  const triActual = (() => {
-    const hoy = today();
-    // Buscar el trimestre cuyo rango incluye hoy, o el próximo
-    const encontrado = (trimestres||[]).find(tr => tr.inicio && tr.fin && hoy >= tr.inicio && hoy <= tr.fin);
-    if (encontrado) return encontrado;
-    // Si no estamos en ninguno, devolver el próximo que no haya terminado
-    return (trimestres||[]).find(tr => tr.fin && hoy < tr.fin) || null;
-  })();
-  const diasParaFin = triActual?.fin
-    ? Math.ceil((new Date(triActual.fin+"T00:00") - new Date()) / 86400000)
-    : null;
-  const mensajeTri = diasParaFin === null ? null
-    : diasParaFin <= 0  ? "¡Trimestre finalizado! 🎉"
-    : diasParaFin <= 7  ? "¡Falta muy poco! 💪"
-    : diasParaFin <= 20 ? "¡A ponerse las pilas! 📚"
-    : diasParaFin <= 40 ? "Vas bien, seguí así 👍"
-    : "Tiempo de sobra, aprovechalo ✨";
+  // Trimestres: estado y avance
+  const tris = (trimestres||[]).map((tr,i)=>{
+    if (!tr.inicio||!tr.fin) return {i,tr,est:null,av:0};
+    const est = hoy<tr.inicio?"prox":hoy>tr.fin?"fin":"curso";
+    const av  = est==="fin"?1:est==="prox"?0:Math.min(1,Math.max(0,(ms(hoy)-ms(tr.inicio))/((ms(tr.fin)-ms(tr.inicio))||1)));
+    return {i,tr,est,av};
+  });
+  const triAct   = tris.find(x=>x.est==="curso") || tris.find(x=>x.est==="prox") || null;
+  const diasFin  = triAct ? difD(triAct.tr.fin) : null;
+  const triCol   = ["var(--accent)","var(--violet-fg)","var(--ok-fg)"];
+  const proxDia  = [...(diasEspeciales||[])].filter(d=>d.fecha>hoy).sort((a,b)=>a.fecha.localeCompare(b.fecha))[0];
+  const TIPO_D   = {vacaciones:"Vacaciones",festivo:"Día festivo",feriado:"Feriado"};
+
+  // Hoy
+  const dowJS = new Date().getDay();
+  const finde = dowJS===0||dowJS===6;
+  const diaHoy= DIAS[dowJS-1]||null;
+  const diaEsp= (diasEspeciales||[]).find(d=>d.fecha===hoy);
+  const bloques = !finde&&!diaEsp ? [...(horario||[])].filter(h=>h.dia===diaHoy).sort((a,b)=>(a.horaInicio||"").localeCompare(b.horaInicio||"")) : [];
+  const evHoy = (agenda||[]).filter(a=>a.fecha===hoy&&a.estado!=="Evaluado");
+  const ahoraMin = new Date().getHours()*60+new Date().getMinutes();
+  const toMin = h => { if(!h) return 0; const [hh,mm]=h.split(":"); return Number(hh)*60+Number(mm||0); };
+  const icoEv = ev => ev.tipo==="Evaluación"?"alert":"file";
+
+  const cab = (icon,txt,extra) => (
+    <div className="dh-cab"><span className="dh-cab-ic"><Icon name={icon} size={15}/></span><span className="dh-cab-t">{txt}</span>{extra}</div>
+  );
 
   return (
     <div>
       {/* Encabezado */}
-      <div className="hero">
-        <div style={{position:"relative",zIndex:1}}>
-          <div className="hero-hello">{saludo}, {nombre} {emojiH}</div>
-          <div className="hero-date">{fechaHoy} · Ciclo {config?.anio}</div>
-          {config?.motivacion&&<div className="hero-quote"><Icon name="sparkles" size={15}/><span>{mot}</span></div>}
+      <div className="dh-head">
+        <div style={{minWidth:0}}>
+          <div className="dh-date">{fechaHoy}</div>
+          <div className="dh-hello">{saludo}, {nombre}</div>
         </div>
+        <span className="dh-ciclo">Ciclo {cicloActivo||config?.anio}</span>
       </div>
+      {config?.motivacion&&<div className="dh-quote"><Icon name="sparkles" size={14}/><span>{mot}</span></div>}
 
       {/* KPIs */}
-      <div className="gkpi" style={{marginBottom:16}}>
+      <div className="gkpi" style={{marginBottom:14}}>
         <KPI label="Promedio" value={promedioGeneral} color={rendC} sub="general anual" big icon="award" tema={t}/>
         <KPI label="Asistencia" value={`${pct}%`} color="var(--accent)" sub={`${inasT} inasist.`} icon="userCheck" tema={t}/>
         <KPI label="Tardanzas" value={tard} color="var(--warn-fg)" sub="registradas" icon="clock" tema={t}/>
         <KPI label="Materias" value={(materias||[]).length} color="#8B5CF6" sub="activas" icon="book" tema={t}/>
-        <KPI label="Pendientes" value={(agenda||[]).filter(a=>a.estado==="Pendiente").length} color="#EF4444" sub="sin entregar" icon="list" tema={t}/>
+        <KPI label="Pendientes" value={pendientes} color="#EF4444" sub="sin entregar" icon="list" tema={t}/>
       </div>
 
-      {/* Versículo */}
-      <div style={{background:"linear-gradient(135deg,var(--violet-bg),var(--info-bg))",border:"1.5px solid var(--violet-bd)",borderRadius:12,padding:"12px 16px",marginBottom:16}}>
-        <div style={{fontSize:12,color:"var(--violet-fg)",fontWeight:700,marginBottom:4,letterSpacing:".03em"}}>✝️ 1 Timoteo 4:12</div>
-        <div style={{fontSize:13,color:"var(--violet-fg)",fontStyle:"italic",lineHeight:1.6}}>
-          "Y no dejes que nadie te menosprecie por ser joven. Enseña a los creyentes con tu vida: con tu palabra, con tu conducta, con amor, con fe y con integridad."
+      {/* Versículo lema */}
+      {lm&&(
+        <div className="dh-lema">
+          <div className="dh-lema-k">Lema {cicloActivo||config?.anio}</div>
+          <div className="dh-lema-t">“{lm.texto}”</div>
+          {lm.ref&&<div className="dh-lema-r">{lm.ref}</div>}
         </div>
-      </div>
+      )}
 
-      {/* Tabla de fechas de trimestres */}
-      {(trimestres||[]).some(tr=>tr.inicio||tr.fin)&&(
-        <div className="card" style={{marginBottom:14}}>
-          <div style={{fontWeight:700,fontSize:13,color:t.text,marginBottom:10}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Fechas del año</div>
-          <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6}}>
-            {(trimestres||[]).map((tr,i)=>(
-              <div key={i} style={{background:t.hover,borderRadius:10,padding:"8px 10px",textAlign:"center"}}>
-                <div style={{fontSize:9,fontWeight:700,color:t.text4,textTransform:"uppercase",letterSpacing:".04em",marginBottom:4}}>{TRI_LBL[i]}</div>
-                {tr.inicio&&<div style={{fontSize:10,color:t.text2,fontFamily:"'DM Mono',monospace"}}>{fmtFull(tr.inicio)}</div>}
-                {tr.inicio&&tr.fin&&<div style={{fontSize:9,color:t.text4,margin:"2px 0"}}>→</div>}
-                {tr.fin&&<div style={{fontSize:10,color:t.text2,fontFamily:"'DM Mono',monospace"}}>{fmtFull(tr.fin)}</div>}
-                {tr.cerrado&&<div style={{fontSize:9,color:"var(--ok-fg)",fontWeight:700,marginTop:3}}>✓ Cerrado</div>}
+      {/* Hoy + Trimestres */}
+      <div className="g2" style={{marginBottom:14,alignItems:"start"}}>
+        <div className="card">
+          {cab("calendar","Hoy",<span className="dh-cab-x">{diaHoy||(finde?"Fin de semana":"")}</span>)}
+          {diaEsp ? (
+            <div className="dh-vacio" style={{background:"var(--warn-bg)",color:"var(--warn-fg)"}}>
+              <b>{TIPO_D[diaEsp.tipo]||"Feriado"}{diaEsp.desc?` · ${diaEsp.desc}`:""}</b>
+              <span>No hay clases hoy.</span>
+            </div>
+          ) : finde ? (
+            <div className="dh-vacio"><b>Fin de semana</b><span>Sin clases.</span></div>
+          ) : bloques.length===0&&evHoy.length===0 ? (
+            <div className="dh-vacio"><b>Sin clases ni entregas</b><span>No cargaste nada para hoy.</span></div>
+          ) : null}
+          <div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {bloques.map(b=>{
+              const ini=toMin(b.horaInicio), fin=toMin(b.horaFin);
+              const enCurso=ahoraMin>=ini&&ahoraMin<fin;
+              const evMat=evHoy.filter(a=>a.materiaId===b.materiaId);
+              return (
+                <div key={b.id} className={`dh-blq${enCurso?" on":""}`} style={enCurso?{borderColor:colMat(b.materiaId),background:colMat(b.materiaId)+"18"}:undefined}>
+                  <span className="dh-bar" style={{background:colMat(b.materiaId)}}/>
+                  <div style={{flex:1,minWidth:0}}>
+                    <div className="dh-blq-n">{nomMat(b.materiaId)}</div>
+                    <div className="dh-blq-h">{b.horaInicio} – {b.horaFin}{b.aula?` · Aula ${b.aula}`:""}</div>
+                  </div>
+                  {enCurso&&<span className="dh-pill" style={{color:colMat(b.materiaId),background:colMat(b.materiaId)+"22"}}>En curso</span>}
+                  {evMat.map(ev=><span key={ev.id} className="dh-pill" style={{color:"var(--danger-fg)",background:"var(--danger-bg)"}}>{ev.tipo}</span>)}
+                </div>
+              );
+            })}
+            {evHoy.filter(ev=>!bloques.some(b=>b.materiaId===ev.materiaId)).map(ev=>(
+              <div key={ev.id} className="dh-blq" style={{background:"var(--danger-bg)",borderColor:"var(--danger-bd)"}}>
+                <span style={{color:"var(--danger-fg)",display:"flex"}}><Icon name={icoEv(ev)} size={16}/></span>
+                <div style={{flex:1,minWidth:0}}>
+                  <div className="dh-blq-n" style={{color:"var(--danger-fg)"}}>{ev.titulo||ev.tipo}</div>
+                  <div className="dh-blq-h" style={{fontFamily:"inherit",color:"var(--danger-fg)"}}>{nomMat(ev.materiaId)} · {ev.tipo}</div>
+                </div>
               </div>
             ))}
           </div>
         </div>
-      )}
 
-      {/* Próximo feriado / día sin clase */}
-      {(()=>{
-        const hoy = today();
-        const proximo = [...(diasEspeciales||[])]
-          .filter(d=>d.fecha>hoy)
-          .sort((a,b)=>a.fecha.localeCompare(b.fecha))[0];
-        if (!proximo) return null;
-        const diff = Math.round((new Date(proximo.fecha+"T00:00")-new Date(hoy+"T00:00"))/86400000);
-        const emoji = proximo.tipo==="vacaciones"?"🏖️":proximo.tipo==="festivo"?"🎉":"📆";
-        const label = proximo.tipo==="vacaciones"?"Vacaciones":proximo.tipo==="festivo"?"Día festivo":"Feriado";
-        return (
-          <div style={{background:"linear-gradient(135deg,var(--ok-bg),var(--ok-bg))",border:"1.5px solid var(--ok-bd)",borderRadius:12,padding:"10px 16px",marginBottom:14,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}>
-            <div>
-              <div style={{fontSize:11,fontWeight:700,color:"var(--ok-fg)",textTransform:"uppercase",letterSpacing:".04em"}}>
-                {emoji} Próximo {label}
-              </div>
-              <div style={{fontSize:13,fontWeight:600,color:"var(--text)",marginTop:2}}>
-                {proximo.desc||label} — {fmtFull(proximo.fecha)}
-              </div>
-            </div>
-            <div style={{textAlign:"center",flexShrink:0}}>
-              <div style={{fontSize:28,fontWeight:800,fontFamily:"'DM Mono',monospace",color:"var(--ok-fg)",lineHeight:1}}>{diff}</div>
-              <div style={{fontSize:10,color:"var(--ok-fg)",fontWeight:600}}>días</div>
-            </div>
-          </div>
-        );
-      })()}
-      {diasParaFin !== null && (
-        <div style={{
-          background: diasParaFin<=7
-            ? "linear-gradient(135deg,var(--danger-bg),var(--warn-bg))"
-            : diasParaFin<=20
-            ? "linear-gradient(135deg,var(--warn-bg),var(--warn-bg))"
-            : "linear-gradient(135deg,var(--ok-bg),var(--info-bg))",
-          border: `1.5px solid ${diasParaFin<=7?"var(--danger-bd)":diasParaFin<=20?"var(--warn-bd)":"var(--ok-bd)"}`,
-          borderRadius:14, padding:"14px 18px", marginBottom:16,
-          display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:10,
-        }}>
-          <div>
-            <div style={{fontSize:12,fontWeight:700,color:t.text3,textTransform:"uppercase",letterSpacing:".05em",marginBottom:3}}>
-              Trimestre actual
-            </div>
-            <div style={{fontSize:13,fontWeight:600,color:t.text2}}>
-              {mensajeTri}
-            </div>
-            <div style={{fontSize:11,color:t.text3,marginTop:2}}>
-              Termina el {new Date(triActual.fin+"T00:00").toLocaleDateString("es-AR",{day:"numeric",month:"long",year:"numeric"})}
-            </div>
-          </div>
-          <div style={{textAlign:"center"}}>
-            <div style={{
-              fontSize:36, fontWeight:800, fontFamily:"'DM Mono',monospace",
-              color: diasParaFin<=7?"var(--danger-fg)":diasParaFin<=20?"var(--warn-fg)":"var(--ok-fg)",
-              lineHeight:1,
-            }}>{diasParaFin}</div>
-            <div style={{fontSize:11,color:t.text3,fontWeight:600}}>días</div>
-          </div>
-        </div>
-      )}
-
-      {/* Widget HOY */}
-      {(()=>{
-        const hoy = today();
-        const dowJS = new Date().getDay(); // 0=dom, 6=sab
-        const esFinDeSemana = dowJS === 0 || dowJS === 6;
-        const todayN = DIAS[dowJS - 1] || null;
-
-        // Verificar si es feriado/asueto
-        const diaEsp = (diasEspeciales||[]).find(d => d.fecha === hoy);
-        const esFeriado = !!diaEsp;
-
-        // Si es fin de semana y no hay eventos, no mostrar nada
-        if (esFinDeSemana && !esFeriado) return null;
-
-        const bloquesHoy = !esFinDeSemana && !esFeriado
-          ? [...(horario||[])].filter(h=>h.dia===todayN).sort((a,b)=>a.horaInicio?.localeCompare(b.horaInicio))
-          : [];
-        const evHoy = (agenda||[]).filter(a=>a.fecha===hoy&&a.estado!=="Evaluado");
-
-        // Si es feriado, mostrar card especial
-        if (esFeriado) return (
-          <div className="card" style={{marginBottom:14,background:"linear-gradient(135deg,var(--warn-bg),var(--warn-bg))",border:"1.5px solid var(--warn-bd)"}}>
-            <div style={{display:"flex",alignItems:"center",gap:10}}>
-              <span style={{fontSize:24}}>
-                {diaEsp.tipo==="vacaciones"?"🏖️":diaEsp.tipo==="festivo"?"🎉":"🗓️"}
-              </span>
-              <div>
-                <div style={{fontWeight:700,fontSize:14,color:"var(--warn-fg)"}}>
-                  {diaEsp.tipo==="vacaciones"?"Vacaciones":diaEsp.tipo==="festivo"?"Día Festivo":"Feriado"}{diaEsp.desc?` — ${diaEsp.desc}`:""}
-                </div>
-                <div style={{fontSize:12,color:"var(--warn-fg)"}}>No hay clases hoy</div>
-              </div>
-            </div>
-            {evHoy.length>0&&(
-              <div style={{marginTop:10,paddingTop:10,borderTop:"1.5px solid var(--warn-bd)"}}>
-                <div style={{fontSize:11,color:"var(--warn-fg)",fontWeight:600,marginBottom:6}}>Igual hay entregas programadas:</div>
-                {evHoy.map(ev=>(
-                  <div key={ev.id} style={{fontSize:12,color:"var(--warn-fg)",display:"flex",alignItems:"center",gap:6,marginBottom:3}}>
-                    <span>{ev.tipo==="Evaluación"?"📝":"📋"}</span>
-                    <span>{ev.titulo} — {nomMat(ev.materiaId)}</span>
+        <div className="card">
+          {cab("trending","Trimestres",triAct&&diasFin!==null&&<span className="dh-cab-x">{diasFin<=0?"Último día":diasFin===1?"Falta 1 día":(triAct.est==="prox"?`Empieza en ${difD(triAct.tr.inicio)} d`:`Faltan ${diasFin} días`)}</span>)}
+          {tris.every(x=>!x.est) ? (
+            <div className="dh-vacio"><b>Sin fechas cargadas</b><span>Configuralas en Configuración → Trimestres.</span></div>
+          ) : (
+            <div style={{display:"flex",flexDirection:"column",gap:12}}>
+              {tris.map(x=>x.est&&(
+                <div key={x.i}>
+                  <div style={{display:"flex",alignItems:"baseline",gap:8,marginBottom:5}}>
+                    <span style={{fontSize:13,fontWeight:700,color:x.est==="curso"?t.text:t.text2}}>{TRI_LBL[x.i]}</span>
+                    {x.est==="curso"&&<span className="dh-pill" style={{color:"#fff",background:triCol[x.i]}}>En curso</span>}
+                    {x.tr.cerrado&&<span className="dh-pill" style={{color:"var(--ok-fg)",background:"var(--ok-bg)"}}>Cerrado</span>}
+                    <span style={{marginLeft:"auto",fontSize:11,color:t.text3,fontFamily:"'DM Mono',monospace"}}>{dCorta(x.tr.inicio)} → {dCorta(x.tr.fin)}</span>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-
-        // Si no hay clases ni eventos, no mostrar widget
-        if (bloquesHoy.length===0&&evHoy.length===0) return null;
-
-        const ahoraMin = new Date().getHours()*60+new Date().getMinutes();
-        const toMin = h => { if(!h) return 0; const [hh,mm]=h.split(":"); return Number(hh)*60+Number(mm||0); };
-
-        return (
-          <div className="card" style={{marginBottom:14}}>
-            <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Hoy — {todayN}</div>
-            <div style={{display:"flex",flexDirection:"column",gap:6}}>
-              {bloquesHoy.map(b=>{
-                const inicio=toMin(b.horaInicio), fin=toMin(b.horaFin);
-                const enCurso=ahoraMin>=inicio&&ahoraMin<fin;
-                const evMat=(agenda||[]).filter(a=>a.fecha===hoy&&a.materiaId===b.materiaId&&a.estado!=="Evaluado");
-                return (
-                  <div key={b.id} style={{
-                    display:"flex",alignItems:"center",gap:10,padding:"8px 12px",borderRadius:10,
-                    background:enCurso?colMat(b.materiaId)+"22":t.hover,
-                    border:enCurso?`1.5px solid ${colMat(b.materiaId)}`:`1.5px solid ${t.border}`,
-                  }}>
-                    <div style={{width:3,height:36,borderRadius:99,background:colMat(b.materiaId),flexShrink:0}}/>
-                    <div style={{flex:1,minWidth:0}}>
-                      <div style={{fontSize:12,fontWeight:700,color:t.text}}>{nomMat(b.materiaId)}</div>
-                      <div style={{fontSize:10,color:t.text3,fontFamily:"'DM Mono',monospace"}}>{b.horaInicio} – {b.horaFin}{b.aula?` · Aula ${b.aula}`:""}</div>
-                    </div>
-                    {enCurso&&<span style={{fontSize:10,fontWeight:700,color:colMat(b.materiaId),background:colMat(b.materiaId)+"22",padding:"2px 8px",borderRadius:99,whiteSpace:"nowrap"}}>EN CURSO</span>}
-                    {evMat.map(ev=>(
-                      <span key={ev.id} style={{fontSize:10,fontWeight:700,color:"var(--danger-fg)",background:"var(--danger-bg)",padding:"2px 8px",borderRadius:99,whiteSpace:"nowrap"}}>
-                        {ev.tipo==="Evaluación"?"📝":"📋"} {ev.tipo}
-                      </span>
-                    ))}
-                  </div>
-                );
-              })}
-              {evHoy.filter(ev=>!bloquesHoy.some(b=>b.materiaId===ev.materiaId)).map(ev=>(
-                <div key={ev.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 12px",borderRadius:10,background:"var(--danger-bg)",border:"1.5px solid var(--danger-bd)"}}>
-                  <span style={{fontSize:16}}>{ev.tipo==="Evaluación"?"📝":"📋"}</span>
-                  <div>
-                    <div style={{fontSize:12,fontWeight:700,color:"var(--danger-fg)"}}>{ev.titulo}</div>
-                    <div style={{fontSize:10,color:"#EF4444"}}>{nomMat(ev.materiaId)} · {ev.tipo}</div>
-                  </div>
+                  <div className="dh-prog"><div style={{width:`${Math.round(x.av*100)}%`,background:triCol[x.i],opacity:x.est==="fin"?.45:1}}/></div>
                 </div>
               ))}
             </div>
-          </div>
-        );
-      })()}
-
-      <div className="g2" style={{marginBottom:14}}>
-        <div className="card">
-          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="chart" size={15}/></span>Promedios por Materia</div>
-          {(materias||[]).map(m=>{
-            const v=promedioMat(m.id);
-            return (
-              <div key={m.id} style={{marginBottom:8}}>
-                <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
-                  <span style={{fontSize:12,fontWeight:500,color:t.text2}}>{m.nombre}</span>
-                  <span style={{fontSize:12,fontWeight:700,color:v?m.color:t.text4,fontFamily:"'DM Mono',monospace"}}>{v?fmtP(v):"—"}</span>
-                </div>
-                <div style={{height:5,background:t.hover,borderRadius:99}}>
-                  <div style={{width:`${v?v/10*100:0}%`,height:"100%",borderRadius:99,background:m.color,transition:"width .4s"}}/>
-                </div>
+          )}
+          {proxDia&&(
+            <div className="dh-foot">
+              <span style={{color:"var(--ok-fg)",display:"flex"}}><Icon name="calendar" size={14}/></span>
+              <div style={{flex:1,minWidth:0,fontSize:12,color:t.text2}}>
+                <b style={{color:t.text}}>{proxDia.desc||TIPO_D[proxDia.tipo]||"Feriado"}</b> · {fmtFull(proxDia.fecha)}
               </div>
-            );
-          })}
+              <span className="dh-pill" style={{color:"var(--ok-fg)",background:"var(--ok-bg)"}}>{difD(proxDia.fecha)===1?"Mañana":`En ${difD(proxDia.fecha)} d`}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Promedios + Próximas entregas */}
+      <div className="g2" style={{marginBottom:14,alignItems:"start"}}>
+        <div className="card">
+          {cab("chart","Promedio por materia")}
+          {(materias||[]).length===0&&<div className="dh-vacio"><b>Sin materias</b></div>}
+          <div style={{display:"flex",flexDirection:"column",gap:10}}>
+            {(materias||[]).map(m=>{
+              const v=promedioMat(m.id);
+              return (
+                <div key={m.id}>
+                  <div style={{display:"flex",justifyContent:"space-between",marginBottom:4,gap:8}}>
+                    <span style={{fontSize:13,fontWeight:500,color:t.text2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{m.nombre}</span>
+                    <span style={{fontSize:13,fontWeight:700,color:v?t.text:t.text4,fontFamily:"'DM Mono',monospace"}}>{v?fmtP(v):"—"}</span>
+                  </div>
+                  <div className="dh-prog"><div style={{width:`${v?v/10*100:0}%`,background:m.color}}/></div>
+                </div>
+              );
+            })}
+          </div>
         </div>
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="calendar" size={15}/></span>Próximas Entregas</div>
-          {proxEv.length===0&&<div style={{color:t.text4,fontSize:13}}>Sin entregas próximas 🎉</div>}
+          {cab("list","Próximas entregas",pendientes>0&&<span className="dh-cab-x">{pendientes} pendientes</span>)}
+          {proxEv.length===0&&<div className="dh-vacio"><b>Todo al día</b><span>No hay entregas próximas.</span></div>}
           {proxEv.map(ev=>{
-            const hoyStr = today();
-            const manStr = manana();
-            const diff = ev.fecha === hoyStr ? 0 : ev.fecha === manStr ? 1
-              : Math.round((new Date(ev.fecha+"T00:00") - new Date(hoyStr+"T00:00")) / 86400000);
+            const diff=Math.max(0,difD(ev.fecha));
             const urg=diff<=2;
             return (
-              <div key={ev.id} style={{display:"flex",gap:10,alignItems:"center",padding:"9px 0",borderBottom:`1px solid ${t.border}`}}>
-                <div style={{width:34,height:34,borderRadius:9,background:colMat(ev.materiaId)+"22",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,fontSize:16}}>
-                  {ev.tipo==="Evaluación"?"📝":ev.tipo==="TP"?"📋":"✏️"}
-                </div>
+              <div key={ev.id} className="dh-ev">
+                <span className="dh-ev-ic" style={{color:colMat(ev.materiaId),background:colMat(ev.materiaId)+"1f"}}><Icon name={icoEv(ev)} size={15}/></span>
                 <div style={{flex:1,minWidth:0}}>
-                  <div style={{fontSize:12,fontWeight:600,color:t.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ev.titulo||ev.tipo}</div>
+                  <div className="dh-blq-n" style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ev.titulo||ev.tipo}</div>
                   <div style={{fontSize:11,color:t.text3}}>{nomMat(ev.materiaId)} · {fmtFull(ev.fecha)}</div>
                 </div>
-                <span style={{fontSize:11,fontWeight:700,color:urg?"var(--danger-fg)":t.text3,background:urg?"var(--danger-bg)":t.hover,padding:"3px 8px",borderRadius:99,whiteSpace:"nowrap"}}>
-                  {diff===0?"Hoy":diff===1?"Mañana":`${diff}d`}
+                <span className="dh-pill" style={{color:urg?"var(--danger-fg)":t.text3,background:urg?"var(--danger-bg)":t.hover}}>
+                  {diff===0?"Hoy":diff===1?"Mañana":`${diff} d`}
                 </span>
               </div>
             );
           })}
         </div>
       </div>
+
       <div className="card" style={{marginBottom:14}}>
-        <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="trending" size={15}/></span>Evolución Trimestral</div>
-        <BarChart materias={(materias||[]).slice(0,6)} promedioMat={promedioMat} tema={t}/>
+        {cab("trending","Evolución por trimestre")}
+        <BarChart materias={(materias||[]).slice(0,8)} promedioMat={promedioMat} tema={t}/>
       </div>
 
-      {/* Enlaces rápidos */}
       {(enlaces||[]).length>0&&(
         <div className="card">
-          <div style={{fontWeight:700,fontSize:14,color:t.text,marginBottom:12}}><span style={{display:"inline-flex",verticalAlign:"-3px",marginRight:7,color:"var(--accent)"}}><Icon name="link" size={15}/></span>Enlaces Rápidos</div>
-          <div style={{display:"flex",flexWrap:"wrap",gap:10}}>
+          {cab("link","Enlaces rápidos")}
+          <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
             {(enlaces||[]).map(e=>(
-              <a key={e.id} href={e.url} target="_blank" rel="noopener noreferrer"
-                style={{display:"flex",alignItems:"center",gap:8,background:t.hover,
-                  border:`1.5px solid ${t.border}`,borderRadius:12,padding:"10px 16px",
-                  textDecoration:"none",transition:"border .15s",cursor:"pointer"}}>
-                <span style={{fontSize:22}}>{e.icono}</span>
-                <span style={{fontSize:13,fontWeight:600,color:t.text}}>{e.nombre}</span>
+              <a key={e.id} href={e.url} target="_blank" rel="noopener noreferrer" className="dh-link">
+                <span style={{fontSize:18}}>{e.icono}</span>
+                <span>{e.nombre}</span>
               </a>
             ))}
           </div>
@@ -4474,18 +4420,20 @@ function CiclosCard({ciclos,cicloActivo,onCambiar,onCrear,onEliminar,tema:t}) {
 // ════════════════════════════════════════════════════════════════════════════
 // CONFIGURACIÓN
 // ════════════════════════════════════════════════════════════════════════════
-function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRaw,enlaces:enlacesRaw,upd,user,conectarCalendar,ciclos,cicloActivo,onCambiar,onCrear,onEliminar,onReset,tema:t}) {
+function Configuracion({lema:lemaRaw,config:configRaw,trimestres:triRaw,diasEspeciales:diasRaw,enlaces:enlacesRaw,upd,user,conectarCalendar,ciclos,cicloActivo,onCambiar,onCrear,onEliminar,onReset,tema:t}) {
   const config         = configRaw || INIT.config;
   const trimestres     = triRaw    || INIT.trimestres;
   const diasEspeciales = diasRaw   || [];
   const enlaces        = enlacesRaw|| [];
 
+  const lemaIni = lemaRaw ?? (String(cicloActivo)==="2026"?LEMA_2026:{texto:"",ref:""});
+  const [formL,setFormL]=useState(lemaIni);
   const [formC,setFormC]=useState(config);
   const [formT,setFormT]=useState(trimestres);
   const [formD,setFormD]=useState({fecha:today(),hasta:"",tipo:"feriado",desc:""});
   const [formE,setFormE]=useState({icono:"🔗",nombre:"",url:""});
   const [verPasados,setVerPasados]=useState(false);
-  useEffect(()=>{ setFormC(config); setFormT(trimestres); },[cicloActivo]); // eslint-disable-line
+  useEffect(()=>{ setFormC(config); setFormT(trimestres); setFormL(lemaRaw ?? (String(cicloActivo)==='2026'?LEMA_2026:{texto:'',ref:''})); },[cicloActivo]); // eslint-disable-line
 
   const hoy   = today();
   const ms    = f => new Date(f+"T00:00").getTime();
@@ -4497,6 +4445,10 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
   // ── Datos personales
   const dirtyC = formC.alumno!==config.alumno || formC.nombre!==config.nombre || !!formC.motivacion!==!!config.motivacion;
   const saveC  = () => { upd("config",{...formC,darkMode:config.darkMode}); avisar("Datos guardados",true); };
+
+  // ── Versículo lema (por ciclo)
+  const dirtyL = (formL.texto||"")!==(lemaIni.texto||"") || (formL.ref||"")!==(lemaIni.ref||"");
+  const saveL  = () => { upd("lema",{texto:(formL.texto||"").trim(),ref:(formL.ref||"").trim()}); avisar(`Lema ${cicloActivo} guardado`,true); };
 
   // ── Trimestres
   const dirtyT = JSON.stringify(formT)!==JSON.stringify(trimestres);
@@ -4572,7 +4524,7 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
       <div className="sec-sub">Tu cuenta, los ciclos lectivos y el calendario escolar.</div>
 
       <div style={{display:"flex",gap:6,overflowX:"auto",paddingBottom:4,marginBottom:14}}>
-        {[["cfg-perfil","Perfil"],["cfg-ciclos","Ciclos"],["cfg-tri","Trimestres"],["cfg-dias","Feriados"],["cfg-links","Enlaces"]].map(([id,l])=>(
+        {[["cfg-perfil","Perfil"],["cfg-lema","Lema"],["cfg-ciclos","Ciclos"],["cfg-tri","Trimestres"],["cfg-dias","Feriados"],["cfg-links","Enlaces"]].map(([id,l])=>(
           <button key={id} className="est-chip" style={{whiteSpace:"nowrap"}} onClick={()=>irA(id)}>{l}</button>
         ))}
       </div>
@@ -4619,6 +4571,14 @@ function Configuracion({config:configRaw,trimestres:triRaw,diasEspeciales:diasRa
           </div>
         </div>
       </div>
+
+    <div className="card" id="cfg-lema" style={{marginBottom:14,scrollMarginTop:70}}>
+      {titulo("book",`Versículo lema · ${cicloActivo}`)}
+      <div style={{fontSize:12,color:t.text3,marginBottom:10,lineHeight:1.5}}>Cada ciclo tiene el suyo. Se muestra en el Resumen.</div>
+      <div style={{marginBottom:10}}><div className="lbl">Versículo</div><textarea className="inp" rows={4} style={{resize:"vertical",lineHeight:1.5}} value={formL.texto||""} placeholder="Escribí el texto del versículo" onChange={e=>setFormL(f=>({...f,texto:e.target.value}))}/></div>
+      <div style={{marginBottom:12}}><div className="lbl">Referencia</div><input className="inp" value={formL.ref||""} placeholder="Ej: 1 Timoteo 4:12" onChange={e=>setFormL(f=>({...f,ref:e.target.value}))}/></div>
+      <button className="btn btn-primary" disabled={!dirtyL} style={{opacity:dirtyL?1:.45}} onClick={saveL}>{dirtyL?"Guardar lema":"Sin cambios"}</button>
+    </div>
 
       {/* ───────── Ciclos ───────── */}
       <div id="cfg-ciclos" style={{scrollMarginTop:70}}>
